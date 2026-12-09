@@ -1182,7 +1182,7 @@ let diagonalProblem = linearSystemSolver {
 
 The `shots` operation is accepted but not used. On a simulator the solver reads the solution and success probability from the state vector exactly; on a cloud backend they come from the shots that backend was created with.
 
-**Limits** (checked when the builder finishes): matrix dimension at least 2 and a power of 2; `eigenvalueQubits` at least 2; eigenvalue + solution + ancilla qubits at most what the backend runs (and at most 30, the Int32 basis index).
+**Limits** (checked when the builder finishes): matrix dimension at least 2 and a power of 2; `eigenvalueQubits` at least 2; eigenvalue + solution + ancilla qubits at most what the backend runs: the simulator's memory and time limits, or a cloud target's qubit count.
 
 ### Types
 

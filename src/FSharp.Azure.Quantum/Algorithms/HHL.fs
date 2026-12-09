@@ -167,6 +167,14 @@ module HHL =
                         $"totalQubits too small for vector dimension: {totalQubits}"
                     )
                 )
+            elif totalQubits > StateVector.maxQubits then
+                // The incremental route starts from a dense state of 2^totalQubits amplitudes.
+                Error(
+                    QuantumError.ValidationError(
+                        "totalQubits",
+                        $"{totalQubits} qubits do not fit a state vector here (at most {StateVector.maxQubits}); a whole-circuit backend runs wider HHL circuits"
+                    )
+                )
             else
                 // Create full state with all qubits (eigenvalue register + solution register + ancilla)
                 let fullDimension = 1 <<< totalQubits
@@ -406,8 +414,21 @@ module HHL =
     // HHL MAIN ALGORITHM
     // ========================================================================
 
+    /// Most eigenvalue qubits for a non-diagonal matrix: its eigenvalue inversion is a rotation
+    /// multiplexed over all 2^k eigenvalue bins, so k qubits cost 2^k rotation groups (a
+    /// diagonal matrix inverts without the eigenvalue register).
+    [<Literal>]
+    let MaxEigenvalueQubits = 20
+
     let private validateIntent (intent: HhlExecutionIntent) : Result<float[] * float * float * float, QuantumError> =
-        if intent.Matrix.Dimension <> intent.InputVector.Dimension then
+        if not intent.Matrix.IsDiagonal && intent.EigenvalueQubits > MaxEigenvalueQubits then
+            Error(
+                QuantumError.ValidationError(
+                    "EigenvalueQubits",
+                    $"a non-diagonal matrix inverts with a rotation multiplexed over 2^k eigenvalue bins, so at most {MaxEigenvalueQubits} eigenvalue qubits, got {intent.EigenvalueQubits}"
+                )
+            )
+        elif intent.Matrix.Dimension <> intent.InputVector.Dimension then
             Error(
                 QuantumError.ValidationError(
                     "Dimensions",
@@ -933,14 +954,15 @@ module HHL =
     ///
     /// wholeCircuitRun is one such job: |b⟩ prepared by gates, the inversion lowering, then
     /// `analysis` (gates on the solution register only, applied after the inversion), all
-    /// transpiled together and submitted as one circuit. Returns the probability of every
-    /// outcome (index little-endian by qubit), the state, the submitted gate count and the
-    /// classical spectrum estimate.
+    /// transpiled together and submitted as one circuit. Returns P(ancilla = 1), the
+    /// probability of each solution index with ancilla = 1 and the eigenvalue register |0⟩,
+    /// the state, the submitted gate count and the classical spectrum estimate. Readout folds
+    /// over the measured outcomes, so it holds for any width the backend runs.
     let private wholeCircuitRun
         (backend: IQuantumBackend)
         (intent: HhlExecutionIntent)
         (analysis: CircuitBuilder.Gate list)
-        : Result<float[] * QuantumState * int * float[], QuantumError> =
+        : Result<float * float[] * QuantumState * int * float[], QuantumError> =
         result {
             let totalQubits = intent.EigenvalueQubits + intent.SolutionQubits + 1
             let! (spectrumEigenvalues, _minEig, _conditionNumber, maxEig) = validateIntent intent
@@ -966,11 +988,42 @@ module HHL =
 
             let! finalState = UnifiedBackend.submitAsCircuit backend totalQubits ops
 
-            // Probability of each outcome, indexed little-endian by qubit.
-            let probabilityOf (index: int) =
-                QuantumState.probability (Array.init totalQubits (fun q -> (index >>> q) &&& 1)) finalState
+            let ancillaQubit = intent.EigenvalueQubits + intent.SolutionQubits
+            let selected = Array.zeroCreate (1 <<< intent.SolutionQubits)
 
-            return (Array.init (1 <<< totalQubits) probabilityOf, finalState, ops.Length, spectrumEigenvalues)
+            // One pass over the measured outcomes: never an array over all 2^totalQubits, so the
+            // eigenvalue register can be as wide as the backend runs.
+            let! success =
+                finalState
+                |> QuantumState.foldOutcomes
+                    (fun success bit p ->
+                        if bit ancillaQubit = 0 then
+                            success
+                        else
+                            let eigenvalueZero =
+                                Seq.forall (fun q -> bit q = 0) (seq { 0 .. intent.EigenvalueQubits - 1 })
+
+                            if eigenvalueZero then
+                                let mutable i = 0
+
+                                for k in 0 .. intent.SolutionQubits - 1 do
+                                    i <- i ||| (bit (intent.EigenvalueQubits + k) <<< k)
+
+                                selected.[i] <- selected.[i] + p
+
+                            success + p)
+                    0.0
+                |> function
+                    | Some s -> Ok s
+                    | None ->
+                        Error(
+                            QuantumError.OperationError(
+                                "HHL",
+                                "The backend returned a state without basis-state probabilities"
+                            )
+                        )
+
+            return (success, selected, finalState, ops.Length, spectrumEigenvalues)
         }
 
     let private executeWholeCircuit
@@ -979,22 +1032,8 @@ module HHL =
         (config: HHLConfig)
         : Result<HHLResult, QuantumError> =
         result {
-            let ancillaQubit = intent.EigenvalueQubits + intent.SolutionQubits
-
-            let! (probabilities, finalState, gateCount, spectrumEigenvalues) =
+            let! (successProb, selected, finalState, gateCount, spectrumEigenvalues) =
                 wholeCircuitRun backend intent []
-
-            let ancillaMask = 1 <<< ancillaQubit
-
-            let successProb =
-                probabilities
-                |> Array.indexed
-                |> Array.sumBy (fun (index, p) -> if index &&& ancillaMask <> 0 then p else 0.0)
-
-            let solutionDim = 1 <<< intent.SolutionQubits
-
-            let selected =
-                Array.init solutionDim (fun i -> probabilities.[(i <<< intent.EigenvalueQubits) ||| ancillaMask])
 
             let postSelectionSuccess = successProb > 0.0
 
@@ -1056,18 +1095,32 @@ module HHL =
 
         // Route order: the native intent where the plan chose it, otherwise the lowering gate
         // by gate; either one refused as incremental application falls back to the whole
-        // circuit submitted as one job. Every other error surfaces unchanged.
-        let incremental =
+        // circuit submitted as one job. Every other error surfaces unchanged. On the gate route
+        // a whole-circuit backend is asked first (on a one-qubit probe state), so the dense 2^n
+        // input state of the incremental route is never built for it.
+        let incremental () =
             result {
                 let! (plan, diagonalEigenvalues, ancillaQubit, _conditionNumber) =
                     plan backend intent
 
-                let! inputState = prepareInputState intent.InputVector totalQubits backend
-                let! invertedState = executePlan backend inputState plan
-                return (diagonalEigenvalues, ancillaQubit, invertedState)
+                let refusesGates =
+                    match plan with
+                    | HhlPlan.ExecuteViaOps _ ->
+                        WholeCircuit.refusesIncremental backend (QuantumState.StateVector(StateVector.init 1))
+                    | HhlPlan.ExecuteNatively _ -> false
+
+                if refusesGates then
+                    return!
+                        Error(
+                            QuantumError.OperationError("ApplyOperation", "HHL: backend refuses incremental application")
+                        )
+                else
+                    let! inputState = prepareInputState intent.InputVector totalQubits backend
+                    let! invertedState = executePlan backend inputState plan
+                    return (diagonalEigenvalues, ancillaQubit, invertedState)
             }
 
-        match incremental with
+        match incremental () with
         | Error e when UnifiedBackend.isIncrementalUnsupported e -> executeWholeCircuit backend intent config
         | Error e -> Error e
         | Ok(diagonalEigenvalues, ancillaQubit, invertedState) ->
@@ -1236,34 +1289,24 @@ module HHL =
             let intent = toExecutionIntent config
             let eigenvalueQubits = intent.EigenvalueQubits
             let solutionQubits = intent.SolutionQubits
-            let ancillaMask = 1 <<< (eigenvalueQubits + solutionQubits)
             let solutionDim = 1 <<< solutionQubits
 
             let isReal =
                 config.Matrix.Elements |> Array.forall (fun c -> abs c.Imaginary < 1e-12)
                 && config.InputVector.Components |> Array.forall (fun c -> abs c.Imaginary < 1e-12)
 
-            // Same normalisation as the magnitude readout: the post-selected branch over P(ancilla = 1).
-            let normaliser (probabilities: float[]) =
-                let success =
-                    probabilities
-                    |> Array.indexed
-                    |> Array.sumBy (fun (index, p) -> if index &&& ancillaMask <> 0 then p else 0.0)
-
-                if config.UsePostSelection && success > 0.0 then
-                    success
-                else
-                    1.0
-
             /// Per pair (i, i + 2^q): (P(i) − P(i + 2^q)) / 2 of the post-selected branch after
-            /// `gate` on solution qubit q.
+            /// `gate` on solution qubit q, normalised like the magnitude readout (over P(ancilla = 1)).
             let pairProducts (gate: int -> CircuitBuilder.Gate) (q: int) =
                 wholeCircuitRun backend intent [ gate (eigenvalueQubits + q) ]
-                |> Result.map (fun (probabilities, _, _, _) ->
-                    let norm = normaliser probabilities
+                |> Result.map (fun (success, probabilities, _, _, _) ->
+                    let norm =
+                        if config.UsePostSelection && success > 0.0 then
+                            success
+                        else
+                            1.0
 
-                    let selected i =
-                        probabilities.[(i <<< eigenvalueQubits) ||| ancillaMask] / norm
+                    let selected i = probabilities.[i] / norm
 
                     [
                         for i in 0 .. solutionDim - 1 do

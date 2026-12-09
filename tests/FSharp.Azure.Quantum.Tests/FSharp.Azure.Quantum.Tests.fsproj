@@ -160,6 +160,10 @@
     <!-- Quantum Finance Tests -->
     <Compile Include="StatisticalDistributionsTests.fs" />
     <Compile Include="OptionPricingTests.fs" />
+
+    <!-- Fluid flow: quantum lattice Boltzmann -->
+    <Compile Include="QuantumLatticeBoltzmannTests.fs" />
+    <Compile Include="FluidFlowBuilderTests.fs" />
     
     <!-- Step 0e: Topological QAOA Verification Tests -->
     <Compile Include="TopologicalQaoaVerificationTests.fs" />

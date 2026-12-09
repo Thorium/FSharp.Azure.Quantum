@@ -367,6 +367,10 @@ Examples are categorized into **4 levels** based on business utility and technic
 - **[QuantumDistributions/QuantumDistributions.fsx](QuantumDistributions/QuantumDistributions.fsx)**  
   Load probability distributions into quantum states
 
+### Fluid Flow
+- **[FluidFlow/PollutantPlume.fsx](FluidFlow/PollutantPlume.fsx)**  
+  Quantum lattice Boltzmann plume: drift and spread against the classical dynamics, and cloud sizing with and without ancilla reuse
+
 ### Parameter Optimization
 - **[Optimization/QaoaParameterOptimizationExample.fsx](Optimization/QaoaParameterOptimizationExample.fsx)**  
   QAOA parameter tuning strategies

@@ -325,3 +325,56 @@ module CloudEndToEndTests =
 
         Assert.Equal(1, service.SubmittedJobCount)
         Assert.Equal(1, budget.Submitted)
+
+    // ========================================================================
+    // QUANTUM LATTICE BOLTZMANN WITH ANCILLA REUSE — mid-circuit resets
+    // ========================================================================
+
+    /// D1Q2 point source on 8 cells, ω = 1, 4 steps: 3 position + 1 velocity + 1 reused
+    /// ancilla + 2 counter qubits, 3 resets.
+    let private reuseProblem: QuantumLatticeBoltzmann.Problem =
+        {
+            Lattice = QuantumLatticeBoltzmann.D1Q2
+            AxisQubits = [| 3 |]
+            Boundaries = [| QuantumLatticeBoltzmann.Periodic |]
+            Relaxation = 1.0
+            Velocity = [| 0.0 |]
+            Steps = 4
+            Initial = QuantumLatticeBoltzmann.PointSource [| 3 |]
+            AncillaReuse = true
+        }
+
+    [<Theory>]
+    [<InlineData("rigetti")>]
+    [<InlineData("quantinuum")>]
+    [<InlineData("iqm")>]
+    [<InlineData("atom")>]
+    let ``Lattice Boltzmann with reused ancillas runs as one job with its resets`` (provider: string) : Task =
+        withCloudTask provider 4000 (fun service backend ->
+            task {
+                let! run = QuantumLatticeBoltzmann.runAsync reuseProblem 1 backend System.Threading.CancellationToken.None
+                let run = expectOk run
+
+                Assert.Equal(1, service.SubmittedJobCount)
+                Assert.True(run.WholeCircuit)
+                Assert.Equal(4000, run.Shots)
+                Assert.Equal(7, run.Qubits)
+
+                let reference = QuantumLatticeBoltzmann.classicalReference reuseProblem |> expectOk
+                let quantum = QuantumLatticeBoltzmann.toArray run.Concentration |> expectOk
+
+                let error =
+                    sqrt (Array.fold2 (fun acc q r -> acc + (q - r) ** 2.0) 0.0 quantum reference)
+                    / sqrt (reference |> Array.sumBy (fun r -> r * r))
+
+                Assert.True(error < 0.1, $"{provider}: relative L2 error {error}")
+            })
+
+    [<Fact>]
+    let ``Lattice Boltzmann with reused ancillas is refused by IonQ, whose format has no reset`` () : Task =
+        withCloudTask "ionq" 100 (fun service backend ->
+            task {
+                let! run = QuantumLatticeBoltzmann.runAsync reuseProblem 1 backend System.Threading.CancellationToken.None
+                Assert.True(Result.isError run)
+                Assert.Equal(0, service.SubmittedJobCount)
+            })

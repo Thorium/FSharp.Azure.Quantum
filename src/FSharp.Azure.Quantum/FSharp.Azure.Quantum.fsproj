@@ -6,12 +6,22 @@
     <GenerateProgramFile>false</GenerateProgramFile>
 
     <!-- Package Metadata -->
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
     <PackageId>FSharp.Azure.Quantum</PackageId>
     <Title>FSharp.Azure.Quantum</Title>
     <Description>F# library for Azure Quantum with quantum-first optimization (Graph Coloring, TSP, MaxCut, Knapsack, Network Flow, Portfolio), Azure Quantum backend integration (IonQ, Rigetti, Quantinuum, Atom Computing), extensible circuit validation, local quantum simulation, QAOA with automatic parameter optimization (Nelder-Mead), OpenQASM 2.0 support, error mitigation techniques (ZNE, PEC, REM), Quantum Random Number Generation (QRNG), and educational quantum algorithms (Grover, QFT, Amplitude Amplification, QPE, Shor, HHL) and quantum chemistry (VQE, QPE) with cloud backend execution as whole-circuit jobs. Native IQuantumBackend integration for IonQ, Rigetti, Quantinuum, Atom Computing, IQM and D-Wave, plus Pasqal neutral-atom analog hardware (via Pulser) and a neutral-atom analog programming model; additional platforms (IBM, Amazon Braket, Google Cirq) are targetable via OpenQASM 2.0 export/import.</Description>
     <Summary>F# library for Azure Quantum with quantum-first optimization, quantum backends (IonQ, Rigetti, Quantinuum, Atom Computing), QAOA with automatic parameter tuning, QRNG, and educational algorithms with cloud execution</Summary>
-    <PackageReleaseNotes>v1.7.0: Azure jobs follow the data-plane contract; a job no longer waited for is cancelled; results say when an answer was repaired, and refuse to invent one
+    <PackageReleaseNotes>v1.8.0: fluid flow by the quantum lattice Boltzmann method; HHL runs as wide as the backend
+- ADDED (QuantumLatticeBoltzmann): advection-diffusion on D1Q2, D1Q3, D2Q4, D2Q5, D3Q6 and D3Q7; streaming as controlled shifts, BGK collision as an LCU block encoding, no dense matrices; equilibrium with the flow's u², so diffusivity holds at any flow speed; periodic and no-flux axes; estimate, runAsync, classicalReference
+- ADDED (FluidFlow): fluidFlow builder in physical units (domain, cells, diffusivity, velocity, duration, release); picks the lattice and time step and states the time-step and flow-speed limits in physical terms
+- ADDED (QuantumLatticeBoltzmann, FluidFlow): ancilla reuse (AncillaReuse, ancillaReuse): one ancilla set, a log2 failure counter and mid-circuit resets; width grows with log(steps); simulators run it trajectory by trajectory; estimate gives both widths
+- ADDED (RigettiBackend, CircuitAdapter.toQuilProgram): Quil RESET, so circuits with mid-circuit resets run on Rigetti
+- FIXED (OpenQasmImport.parse): a long program overflowed the stack (the line parser was not tail-recursive)
+- ADDED (QuantumState.foldOutcomes): outcome probabilities of a state or recorded counts without a 2^n array
+- FIXED (QuantumLinearSystemSolver): a 30-qubit cap refused wide systems on every backend; the backend's own limit decides (MaxIndexedQubits removed)
+- FIXED (HHL): the whole-circuit readout folds over measured outcomes instead of a 2^n array, and a whole-circuit backend no longer gets a dense 2^n input state built first
+
+v1.7.0: Azure jobs follow the data-plane contract; a job no longer waited for is cancelled; results say when an answer was repaired, and refuse to invent one
 - FIXED (RealDWaveBackend): SAPI calls no longer follow redirects, which sent X-Auth-Token to the redirect's host
 - FIXED (JobLifecycle, Client): an Azure job uploads its input to workspace storage and names it (containerUri, inputDataUri, providerId, itemType), every request carries api-version 2026-01-15-preview, cancel is POST :cancel, 200 and 201 both create; a job id must be a GUID
 - BREAKING (JobSubmission): ProviderId and OutputDataFormat added
@@ -284,6 +294,8 @@ v1.5.1: QUBO encoding fixes; QAOA solutions report how often they were sampled
     <Compile Include="Algorithms\QuantumErrorCorrection.fs" />
     <Compile Include="Algorithms\HHLTypes.fs" />
     <Compile Include="Algorithms\HHL.fs" />
+    <!-- Quantum lattice Boltzmann (advection-diffusion); depends on Mottonen and WholeCircuit -->
+    <Compile Include="Algorithms\QuantumLatticeBoltzmann.fs" />
 
     <!-- Statistical distributions for quantum algorithms (option pricing, ML, etc.) -->
     <Compile Include="Algorithms\StatisticalDistributions.fs" />
@@ -353,6 +365,9 @@ v1.5.1: QUBO encoding fixes; QAOA solutions report how often they were sampled
 
     <!-- Financial Derivatives - Quantum Monte Carlo for Option Pricing -->
     <Compile Include="Business\OptionPricingBuilder.fs" />
+
+    <!-- Fluid flow (advection-diffusion) - quantum lattice Boltzmann in physical units -->
+    <Compile Include="Business\FluidFlowBuilder.fs" />
 
     <!-- Utilities Layer (depends on Classical Builders) -->
     <Compile Include="Utilities\PerformanceBenchmarking.fs" />

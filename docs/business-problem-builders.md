@@ -35,6 +35,8 @@ All builders live under `FSharp.Azure.Quantum.Business`. Most return a `Task<Qua
 ### 10. Resource Pairing - Resource Pairing/Matching Optimization
 ### 11. Packing Optimizer - Bin Packing Optimization
 
+[Fluid flow](fluid-flow) (`fluidFlow`: quantum lattice Boltzmann for heat and pollutant transport) has a page of its own.
+
 ---
 
 ## AutoML - Automated Machine Learning

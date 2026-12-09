@@ -7,7 +7,7 @@ This page lists every computation expression (CE) in FSharp.Azure.Quantum with i
 Computation expressions give a declarative way to describe quantum problems, circuits and schedules. Each CE has its own custom operations. What a CE returns differs between builders, so each section below states the result type:
 
 - **Problem builders** (`constraintSolver`, `patternMatcher`, `quantumTreeSearch`, `graphColoring`, `circuit`) return the problem or circuit and throw an exception if validation fails.
-- **Validated problem builders** (`periodFinder`, `phaseEstimator`, `quantumArithmetic`, `linearSystemSolver`) return `Result<Problem, QuantumError>`; pass the `Ok` value to the module's solve function.
+- **Validated problem builders** (`periodFinder`, `phaseEstimator`, `quantumArithmetic`, `linearSystemSolver`, `fluidFlow`) return `Result<Problem, QuantumError>`; pass the `Ok` value to the module's solve function.
 - **Run-on-evaluation builders** (the ML builders, `anomalyDetection`, `similaritySearch`, `coverageOptimizer`, `resourcePairing`, `packingOptimizer`, `constraintScheduler`, `socialNetwork`, `quantumRiskEngine`, `drugDiscovery`) start the work when the CE is evaluated and return a `Task<QuantumResult<_>>` (`QuantumResult<_>` is `Result<_, QuantumError>`); bind it with `let!` inside `task { }` or `quantumResultTask { }`.
 - **Configuration builders** (`coloredNode`, `resource`, `scheduledTask`, `scheduling`) return the record they build. `quantumChemistry` returns a `ChemistryProblem` and throws if a required operation is missing.
 - `optionPricing` runs when evaluated and returns `Task<QuantumResult<OptionPrice>>`; `topological` returns a program to pass to `TopologicalBuilder.execute`.
@@ -26,6 +26,7 @@ Computation expressions give a declarative way to describe quantum problems, cir
 | **constraintSolver<'T>** | Constraint satisfaction problems (CSP) with Grover search | `searchSpace`, `domain`, `satisfies`, `backend`, `maxIterations`, `shots`, `onProgress` |
 | **coverageOptimizer** | Set coverage (minimum-cost covering) | `element`, `universeSize`, `option`, `backend`, `shots` |
 | **drugDiscovery** | Virtual screening of drug candidates | `load_candidates_from_file`, `load_candidates_from_provider`, `load_candidates_from_provider_async`, `target_protein_from_pdb`, `use_method`, `use_feature_map`, `set_batch_size`, `shots`, `backend`, `vqc_layers`, `vqc_max_epochs`, `selection_budget`, `diversity_weight` |
+| **fluidFlow** | Advection–diffusion (heat, pollutants) by the quantum lattice Boltzmann method, in physical units | `domain`, `cells`, `boundaries`, `diffusivity`, `velocity`, `duration`, `timeSteps`, `lattice`, `release`, `ancillaReuse`, `shots`, `backend` |
 | **graphColoring** | Graph coloring problems | `node`, `nodes`, `colors`, `maxColors`, `objective`, `conflictPenalty` |
 | **linearSystemSolver** | Linear systems Ax = b with the HHL algorithm | `matrix`, `diagonalMatrix`, `vector`, `eigenvalueQubits`, `precision`, `inversionMethod`, `minEigenvalue`, `postSelection`, `backend`, `shots` |
 | **optionPricing** | Price options with quantum Monte Carlo (amplitude estimation) | `spotPrice`, `strikePrice`, `riskFreeRate`, `volatility`, `expiry`, `optionType`, `qubits`, `iterations`, `shots`, `backend`, `cancellation_token` |
@@ -1313,6 +1314,49 @@ task {
 - `backend` - Quantum backend (default: LocalBackend)
 - `useGrover` / `useQaoa` - Force the algorithm
 - `shots` - Measurement shots
+
+---
+
+### 29. fluidFlow
+
+**Module**: `FSharp.Azure.Quantum.Business.FluidFlow`
+
+**Purpose**: Advection–diffusion of heat or a pollutant in 1–3 dimensions by the quantum lattice Boltzmann method, stated in physical units. Returns `Result<FlowProblem, QuantumError>`; `estimate` sizes the circuit, `solveAsync` runs it, `classicalReference` gives the classical lattice dynamics for checking. See [Fluid flow](fluid-flow).
+
+**Example**:
+```fsharp
+open System.Threading
+open FSharp.Azure.Quantum.Business.FluidFlow
+open FSharp.Azure.Quantum.Backends.LocalBackend
+
+let flow = fluidFlow {
+    domain [ 0.8; 0.8 ]
+    cells [ 8; 8 ]
+    diffusivity 0.0025
+    velocity [ 0.004; 0.0 ]
+    duration 4.0
+    release (GaussianPlume([| 0.3; 0.4 |], [| 0.1; 0.1 |], 1.0))
+    backend (LocalBackend())
+}
+
+task {
+    match flow with
+    | Error err -> printfn "Error: %s" err.Message
+    | Ok problem ->
+        match! solveAsync problem CancellationToken.None with
+        | Ok solution -> printfn "centre %A m" solution.Centroid
+        | Error err -> printfn "Error: %s" err.Message
+}
+```
+
+**Custom Operations**:
+- `domain` / `cells` - Domain length (m) and cells (powers of 2, square cells) per axis
+- `boundaries` - `Periodic` or `NoFlux` per axis
+- `diffusivity` / `velocity` / `duration` - Physics (m²/s, m/s, s)
+- `timeSteps` / `lattice` - Override the chosen time step or lattice
+- `release` - `PointRelease`, `GaussianPlume`, `Slab`, `Concentration` or `CellValues`
+- `ancillaReuse` - Reuse collision ancillas with mid-circuit resets
+- `shots` / `backend` - Simulator shots and the backend `solveAsync` runs on
 
 ---
 

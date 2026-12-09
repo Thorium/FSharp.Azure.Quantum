@@ -122,6 +122,32 @@ module RigettiBackendTests =
     // ============================================================================
 
     [<Fact>]
+    let ``serializeGate - Reset produces 'RESET qubit'`` () =
+        Assert.Equal("RESET 3", serializeGate (QuilGate.Reset 3))
+
+    [<Fact>]
+    let ``A circuit reset converts to a Quil RESET between the gates around it`` () =
+        let circuit: FSharp.Azure.Quantum.CircuitBuilder.Circuit =
+            {
+                QubitCount = 2
+                Gates =
+                    List.rev
+                        [
+                            FSharp.Azure.Quantum.CircuitBuilder.H 0
+                            FSharp.Azure.Quantum.CircuitBuilder.Reset 0
+                            FSharp.Azure.Quantum.CircuitBuilder.X 1
+                        ]
+            }
+
+        match CircuitAbstraction.CircuitAdapter.toQuilProgram (CircuitAbstraction.wrapCircuit circuit) with
+        | Error e -> Assert.Fail(e.Message)
+        | Ok program ->
+            Assert.Equal<string list>(
+                [ "H 0"; "RESET 0"; "X 1" ],
+                program.Instructions |> List.map serializeGate
+            )
+
+    [<Fact>]
     let ``serializeGate - SingleQubit gate produces 'GATE qubit' format`` () =
         // Arrange
         let gate = QuilGate.SingleQubit("H", 0)

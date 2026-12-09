@@ -170,11 +170,6 @@ module QuantumLinearSystemSolver =
     // VALIDATION HELPERS
     // ============================================================================
 
-    /// Most qubits an HHL circuit here can have: basis indices and the prepared input state
-    /// are Int32-indexed arrays of 2^n entries.
-    [<Literal>]
-    let MaxIndexedQubits = 30
-
     /// <summary>
     /// Validates a linear system problem specification.
     /// Checks matrix properties, vector compatibility, and that the circuit fits the backend.
@@ -192,6 +187,17 @@ module QuantumLinearSystemSolver =
         elif (problem.Matrix.Dimension &&& (problem.Matrix.Dimension - 1)) <> 0 then
             Error(
                 QuantumError.ValidationError("MatrixDimension", $"must be power of 2, got {problem.Matrix.Dimension}")
+            )
+
+        elif
+            not problem.Matrix.IsDiagonal
+            && problem.EigenvalueQubits > FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits
+        then
+            Error(
+                QuantumError.ValidationError(
+                    "EigenvalueQubits",
+                    $"a non-diagonal matrix inverts with a rotation multiplexed over 2^k eigenvalue bins, so at most {FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits} eigenvalue qubits, got {problem.EigenvalueQubits}"
+                )
             )
 
         // Check vector matches matrix
@@ -215,19 +221,11 @@ module QuantumLinearSystemSolver =
                 $"HHL on a {problem.Matrix.Dimension}×{problem.Matrix.Dimension} system "
                 + $"({problem.EigenvalueQubits} eigenvalue + {solutionQubits} solution + 1 ancilla)"
 
-            if totalQubits > MaxIndexedQubits then
-                Error(
-                    QuantumError.ValidationError(
-                        "TotalQubits",
-                        $"{problemText} needs {totalQubits} qubits; at most {MaxIndexedQubits} fit the Int32 basis index"
-                    )
-                )
-            else
-                UnifiedBackend.requireRunnableQubits
-                    "TotalQubits"
-                    problemText
-                    totalQubits
-                    (LocalBackendFactory.orLocal problem.Backend)
+            UnifiedBackend.requireRunnableQubits
+                "TotalQubits"
+                problemText
+                totalQubits
+                (LocalBackendFactory.orLocal problem.Backend)
 
     // ============================================================================
     // COMPUTATION EXPRESSION BUILDER
@@ -358,8 +356,8 @@ module QuantumLinearSystemSolver =
         /// - Matrix dimension: at least 2, a power of 2
         /// - Vector dimension matches matrix
         /// - Total qubits (eigenvalue + solution + ancilla) within the backend's runnable
-        ///   qubits (UnifiedBackend.getRunnableQubits; LocalBackend when none is set) and
-        ///   within MaxIndexedQubits
+        ///   qubits (UnifiedBackend.getRunnableQubits; LocalBackend when none is set): the
+        ///   simulator's memory and wall-clock limits, or a cloud target's qubit count
         ///
         /// This method enables early error detection before executing the algorithm.
         /// </remarks>

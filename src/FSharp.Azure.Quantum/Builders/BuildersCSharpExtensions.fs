@@ -1024,6 +1024,63 @@ type CSharpBuilders private () =
 
         PackingOptimizer.solveAsync problem cancellationToken
 
+    // ============================================================================
+    // FLUID FLOW (quantum lattice Boltzmann)
+    // ============================================================================
+
+    /// <summary>
+    /// A validated fluid-flow problem in physical units: the same checks and choices as the
+    /// F# <c>fluidFlow { }</c> builder (lattice, time step, flow-speed limit).
+    /// </summary>
+    /// <param name="domain">Length of the domain along each axis (m)</param>
+    /// <param name="cells">Cells along each axis, each a power of 2, all cells square</param>
+    /// <param name="diffusivity">Diffusivity (m²/s), positive</param>
+    /// <param name="velocity">Uniform flow velocity (m/s), one component per axis; at rest when null</param>
+    /// <param name="duration">Simulated time (s)</param>
+    /// <param name="release">What is in the domain at time zero, e.g. <c>FluidFlow.Release.NewGaussianPlume(...)</c></param>
+    /// <param name="backend">Quantum backend (REQUIRED - RULE1 compliance)</param>
+    /// <param name="boundaries">Boundary per axis (<c>QuantumLatticeBoltzmann.Boundary.NoFlux</c> or <c>.Periodic</c>); periodic when null</param>
+    /// <param name="shots">Shots on a simulator; a cloud backend measures its own shot count</param>
+    /// <param name="ancillaReuse">Reuse the collision ancillas with mid-circuit resets</param>
+    static member FluidFlowProblem
+        (
+            domain: float[],
+            cells: int[],
+            diffusivity: float,
+            velocity: float[],
+            duration: float,
+            release: FluidFlow.Release,
+            backend: IQuantumBackend,
+            [<Optional; DefaultParameterValue(null: FluidFlow.Boundary[])>] boundaries: FluidFlow.Boundary[],
+            [<Optional; DefaultParameterValue(10_000)>] shots: int,
+            [<Optional; DefaultParameterValue(false)>] ancillaReuse: bool
+        ) : QuantumResult<FluidFlow.FlowProblem> =
+        FluidFlow.problemOf
+            {
+                Domain = domain
+                Cells = cells
+                Boundaries = Option.ofObj boundaries
+                Diffusivity = diffusivity
+                Velocity = Option.ofObj velocity
+                Duration = duration
+                TimeSteps = None
+                Lattice = None
+                Release = Some release
+                AncillaReuse = ancillaReuse
+                Shots = shots
+                Backend = ValueSome backend
+            }
+
+    /// <summary>Qubits, gates and post-selection bounds of a fluid-flow circuit; runs nothing.</summary>
+    static member EstimateFluidFlow(problem: FluidFlow.FlowProblem) : QuantumResult<FluidFlow.FlowEstimate> =
+        FluidFlow.estimate problem
+
+    /// <summary>Run a fluid-flow problem on its backend (enables async/await).</summary>
+    static member SolveFluidFlowAsync
+        (problem: FluidFlow.FlowProblem, [<Optional>] cancellationToken: CancellationToken)
+        : Task<QuantumResult<FluidFlow.FlowSolution>> =
+        FluidFlow.solveAsync problem cancellationToken
+
 // ============================================================================
 // QUANTUM BACKEND EXTENSIONS - Task-based Async for C#
 // ============================================================================

@@ -686,3 +686,12 @@ cx q[0],q[1];
                     File.Delete(tempFile)
         }
         :> System.Threading.Tasks.Task
+
+    [<Fact>]
+    let ``A program of 200000 lines parses without exhausting the stack`` () =
+        let body = String.replicate 200_000 "h q[0];\n"
+        let qasm = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[1];\n" + body
+
+        match OpenQasmImport.parse qasm with
+        | Ok circuit -> Assert.Equal(200_000, circuit.Gates.Length)
+        | Error e -> Assert.Fail(e)

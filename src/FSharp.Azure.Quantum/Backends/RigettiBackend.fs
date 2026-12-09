@@ -47,6 +47,10 @@ module RigettiBackend =
         /// Example: "MEASURE 0 ro[0]"
         | Measure of qubit: int * memoryRef: string
 
+        /// Active reset of one qubit to |0⟩ (mid-circuit measurement and conditional flip)
+        /// Serializes to: "RESET qubit"
+        | Reset of qubit: int
+
         /// Classical memory declaration (required for measurements)
         /// Serializes to: "DECLARE name type[size]"
         /// Example: "DECLARE ro BIT[2]"
@@ -115,6 +119,8 @@ module RigettiBackend =
 
         | Measure(qubit, memoryRef) -> $"MEASURE %d{qubit} %s{memoryRef}"
 
+        | Reset qubit -> $"RESET %d{qubit}"
+
         | DeclareMemory(name, typ, size) -> $"DECLARE %s{name} %s{typ}[%d{size}]"
 
     // ============================================================================
@@ -178,6 +184,7 @@ module RigettiBackend =
         | SingleQubit _ -> true
         | SingleQubitRotation _ -> true
         | Measure _ -> true
+        | Reset _ -> true
         | DeclareMemory _ -> true
         | TwoQubit(_, control, target) ->
             // Check if edge exists in either direction (bidirectional)
@@ -226,6 +233,7 @@ module RigettiBackend =
                 | SingleQubitRotation(gateName, _, _) -> Some(gateName.ToUpperInvariant())
                 | TwoQubit(gateName, _, _) -> Some(gateName.ToUpperInvariant())
                 | Measure _ -> Some "MEASURE"
+                | Reset _ -> Some "RESET"
                 | DeclareMemory _ -> None)
             |> Set.ofList
 
@@ -245,6 +253,7 @@ module RigettiBackend =
                 | SingleQubitRotation(_, _, q) -> Some q
                 | TwoQubit(_, c, t) -> Some(max c t)
                 | Measure(q, _) -> Some q
+                | Reset q -> Some q
                 | DeclareMemory _ -> None)
             |> function
                 | [] -> 0

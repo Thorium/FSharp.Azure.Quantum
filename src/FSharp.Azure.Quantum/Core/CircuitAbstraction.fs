@@ -420,6 +420,9 @@ module CircuitAbstraction =
             // Readout: qubit q into ro[q] (the program declares ro BIT[qubit count])
             | CircuitBuilder.Measure q -> Some(RigettiBackend.Measure(q, $"ro[%d{q}]"))
 
+            // Active reset, for circuits that reuse a qubit after measuring it
+            | CircuitBuilder.Reset q -> Some(RigettiBackend.Reset q)
+
             | _ -> None // Unsupported gate
 
         /// Quil instructions for one gate: its native form, U3 as RZ(λ)·RY(θ)·RZ(φ) (equal up to

@@ -168,7 +168,7 @@ let ``parse handles multiple ligands`` () =
     | Ok structure ->
         Assert.Equal(3, structure.Residues.Length)
         let names = structure.Residues |> Array.map (fun r -> r.Name) |> Array.sort
-        Assert.Equal<string>([| "ABC"; "HEM"; "XYZ" |], names)
+        Assert.Equal<string[]>([| "ABC"; "HEM"; "XYZ" |], names)
     | Error e -> Assert.True(false, $"Parse failed: {e}")
 
 [<Fact>]

@@ -346,6 +346,64 @@ module QuantumState =
             Random(seed).Shuffle shots
             shots)
 
+    /// Fold over every outcome of non-zero probability without building a 2^n array:
+    /// `folder acc bit p`, where `bit q` is the outcome's value of qubit q and p its
+    /// probability. Recorded counts (a measured job) give count/shots and win over the
+    /// amplitudes they were built from; a computed state gives |amplitude|². None for a
+    /// representation without basis-state probabilities (density matrices, annealing samples).
+    let foldOutcomes (folder: 'S -> (int -> int) -> float -> 'S) (seed: 'S) (state: QuantumState) : 'S option =
+        let ofIndex (index: int) = fun q -> (index >>> q) &&& 1
+
+        let ofAmplitudes (dimension: int) (amplitudeAt: int -> Complex) =
+            let mutable acc = seed
+
+            for i in 0 .. dimension - 1 do
+                let a = amplitudeAt i
+                let p = a.Real * a.Real + a.Imaginary * a.Imaginary
+
+                if p > 0.0 then
+                    acc <- folder acc (ofIndex i) p
+
+            acc
+
+        match tryRecordedCounts state with
+        | Some counts ->
+            let total = counts |> Map.fold (fun acc _ c -> acc + max 0 c) 0
+
+            if total = 0 then
+                Some seed
+            else
+                counts
+                |> Map.fold
+                    (fun acc (key: string) count ->
+                        if count <= 0 then
+                            acc
+                        else
+                            let bit q =
+                                if q < key.Length && key.[q] = '1' then 1 else 0
+
+                            folder acc bit (float count / float total))
+                    seed
+                |> Some
+        | None ->
+            match state with
+            | QuantumState.StateVector sv ->
+                Some(ofAmplitudes (StateVector.dimension sv) (fun i -> StateVector.getAmplitude i sv))
+            | QuantumState.SparseState(amplitudes, _) ->
+                amplitudes
+                |> Map.fold
+                    (fun acc index a ->
+                        let p = a.Real * a.Real + a.Imaginary * a.Imaginary
+                        if p > 0.0 then folder acc (ofIndex index) p else acc)
+                    seed
+                |> Some
+            | QuantumState.FusionSuperposition superposition ->
+                let amplitudes = superposition.GetAmplitudeVector()
+                Some(ofAmplitudes amplitudes.Length (fun i -> amplitudes.[i]))
+            | QuantumState.DensityMatrix _
+            | QuantumState.IsingSamples _
+            | QuantumState.MeasurementHistogram _ -> None
+
     /// Get number of qubits/variables in state
     ///
     /// Returns the number of logical qubits (gate-based) or variables (annealing) represented by this quantum state.

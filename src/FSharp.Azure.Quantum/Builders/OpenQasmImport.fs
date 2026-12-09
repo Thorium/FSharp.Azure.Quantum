@@ -861,17 +861,20 @@ module OpenQasmImport =
                     RegisterMap = Map.empty
                 }
 
+            // Self tail-recursive (compiled to a loop): a program of any length parses in
+            // constant stack.
             let rec parseLines (lineList: string list) (state: ParserState) : ParseResult<ParserState> =
                 match lineList with
                 | [] -> Ok state
                 | line :: rest ->
-                    (parseLine line state)
-                    |> Result.bind (fun newState ->
+                    match parseLine line state with
+                    | Error message -> Error message
+                    | Ok newState ->
                         parseLines
                             rest
                             { newState with
                                 LineNumber = state.LineNumber + 1
-                            })
+                            }
 
             match parseLines (List.ofArray lines) initialState with
             | Ok finalState ->

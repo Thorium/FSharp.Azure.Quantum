@@ -65,18 +65,80 @@ module QuantumLinearSystemSolverBuilderTests =
             Assert.Contains("runs at most 4", e.Message)
             Assert.Equal(0, stub.Requests)
 
-    [<Fact>]
-    let ``More qubits than an Int32 basis index holds are refused whatever the backend`` () =
-        let stub = CapacityStubBackend("unlimited-stub", None)
+    /// Wide hardware stand-in: no qubit limit, refuses incremental application, answers every
+    /// circuit with `counts` (character q = qubit q) and simulates nothing.
+    type private HistogramBackend(counts: Map<string, int>) =
+        let incremental () : Result<QuantumState, QuantumError> =
+            Error(QuantumError.OperationError("ApplyOperation", "does not support incremental ApplyOperation"))
 
-        let result =
+        let widths = ResizeArray<int>()
+        member _.Widths = List.ofSeq widths
+
+        interface BackendAbstraction.IQuantumBackend with
+            member _.ExecuteToState circuit =
+                widths.Add circuit.NumQubits
+                Ok(QuantumState.MeasurementHistogram(counts, circuit.NumQubits))
+
+            member _.NativeStateType = QuantumStateType.GateBased
+            member _.ApplyOperation _ _ = incremental ()
+            // What cloud hardware claims: gates, never a native algorithm intent.
+            member _.SupportsOperation operation =
+                match operation with
+                | BackendAbstraction.QuantumOperation.Algorithm _ -> false
+                | _ -> true
+            member _.Name = "histogram-stub"
+            member _.InitializeState _ = Error(QuantumError.OperationError("InitializeState", "not simulated"))
+
+            member this.ExecuteToStateAsync circuit _ =
+                System.Threading.Tasks.Task.FromResult(
+                    (this :> BackendAbstraction.IQuantumBackend).ExecuteToState circuit
+                )
+
+            member _.ApplyOperationAsync _ _ _ = System.Threading.Tasks.Task.FromResult(incremental ())
+
+    [<Fact>]
+    let ``A 32-qubit system runs on a backend that declares no limit and is read from its counts`` () =
+        // 30 eigenvalue + 1 solution + 1 ancilla. Ancilla = qubit 31, solution = qubit 30.
+        let key (ones: int list) =
+            System.String(Array.init 32 (fun q -> if List.contains q ones then '1' else '0'))
+
+        let stub =
+            HistogramBackend(Map.ofList [ key [ 31 ], 80; key [ 30; 31 ], 20; key [], 900 ])
+
+        let solution =
             linearSystemSolver {
                 diagonalMatrix [ 2.0; 4.0 ]
                 vector [ 1.0; 1.0 ]
-                eigenvalueQubits 29
+                eigenvalueQubits 30
+                backend stub
+            }
+            |> Result.bind solve
+
+        match solution with
+        | Error e -> Assert.Fail($"a backend without a limit runs 32 qubits, got {e.Message}")
+        | Ok s ->
+            Assert.Equal<int list>([ 32 ], stub.Widths)
+            Assert.Equal(0.1, s.SuccessProbability, 12)
+            let amplitudes = s.SolutionAmplitudes |> Option.defaultValue Map.empty
+            Assert.Equal(sqrt 0.8, amplitudes[0].Magnitude, 12)
+            Assert.Equal(sqrt 0.2, amplitudes[1].Magnitude, 12)
+
+    [<Fact>]
+    let ``A non-diagonal matrix with more eigenvalue qubits than its inversion can multiplex is refused`` () =
+        let stub = HistogramBackend(Map.empty)
+
+        let build qubits =
+            linearSystemSolver {
+                matrix [ [ 2.0; 1.0 ]; [ 1.0; 2.0 ] ]
+                vector [ 1.0; 0.0 ]
+                eigenvalueQubits qubits
                 backend stub
             }
 
-        match result with
-        | Ok _ -> Assert.Fail("29 + 1 + 1 qubits exceed the Int32 basis index")
-        | Error e -> Assert.Contains($"at most {MaxIndexedQubits}", e.Message)
+        for qubits in [ 21; 31; 32 ] do
+            match build qubits with
+            | Error(QuantumError.ValidationError("EigenvalueQubits", reason)) -> Assert.Contains("2^k", reason)
+            | other -> Assert.Fail($"{qubits} eigenvalue qubits: expected a refusal, got %A{other}")
+
+        Assert.Empty(stub.Widths)
+        Assert.True(Result.isOk (build FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits))
