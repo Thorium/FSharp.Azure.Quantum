@@ -154,6 +154,7 @@ let solution =
 printfn "Shots:    %d kept of %d (post-selection %.3f, %d trajectories)"
     solution.Run.KeptShots solution.Run.Shots solution.Run.SuccessProbability solution.Run.Trajectories
 
+[<Literal>]
 let shades = " .:-=+*#%@"
 
 let render (values: int -> int -> float) =

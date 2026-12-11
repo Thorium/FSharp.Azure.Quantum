@@ -225,13 +225,9 @@ module FluidFlowBuilderTests =
             | Error e -> Assert.Fail(e.Message)
             | Ok p ->
                 let reference =
-                    match classicalReference p with
-                    | Ok r -> r
-                    | Error e -> failwith e.Message
+                    (classicalReference p) |> Result.defaultWith (fun e -> failwith e.Message)
 
-                let! result = solveAsync p CancellationToken.None
-
-                match result with
+                match! solveAsync p CancellationToken.None with
                 | Error e -> Assert.Fail(e.Message)
                 | Ok s ->
                     let error = relativeError reference s
@@ -261,9 +257,7 @@ module FluidFlowBuilderTests =
             match problem with
             | Error e -> Assert.Fail(e.Message)
             | Ok p ->
-                let! result = solveAsync p CancellationToken.None
-
-                match result with
+                match! solveAsync p CancellationToken.None with
                 | Error e -> Assert.Fail(e.Message)
                 | Ok s ->
                     Assert.Equal(3.0, s.Amount, 9)

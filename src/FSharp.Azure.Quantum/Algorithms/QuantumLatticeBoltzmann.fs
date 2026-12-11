@@ -356,80 +356,79 @@ module QuantumLatticeBoltzmann =
             Array.exists2 (fun b u -> b = NoFlux && u <> 0.0) problem.Boundaries problem.Velocity
         then
             validationError "Boundaries" "a no-flux axis needs zero velocity along it"
+        elif not (isRealisable problem.Lattice problem.Velocity) then
+            validationError
+                "Velocity"
+                $"%A{problem.Velocity} cells per step is too fast for {problem.Lattice}: an equilibrium population would be negative"
         else
-            if not (isRealisable problem.Lattice problem.Velocity) then
+            let a = equilibrium problem.Lattice problem.Velocity |> Array.map (max 0.0)
+            let shape = problem.AxisQubits |> Array.map (fun n -> 1 <<< n)
+
+            let simAxisQubits =
+                Array.map2
+                    (fun n b ->
+                        match b with
+                        | Periodic -> n
+                        | NoFlux -> n + 1)
+                    problem.AxisQubits
+                    problem.Boundaries
+
+            let positionQubits = Array.sum simAxisQubits
+
+            if positionQubits > 62 then
                 validationError
-                    "Velocity"
-                    $"%A{problem.Velocity} cells per step is too fast for {problem.Lattice}: an equilibrium population would be negative"
+                    "AxisQubits"
+                    $"{positionQubits} position qubits; cell indices are 64-bit, so at most 62"
             else
-                let a = equilibrium problem.Lattice problem.Velocity |> Array.map (max 0.0)
-                let shape = problem.AxisQubits |> Array.map (fun n -> 1 <<< n)
+                match validateInitial shape (1L <<< positionQubits) problem.Initial with
+                | Error e -> Error e
+                | Ok() ->
+                    let offsets = Array.scan (+) 0 simAxisQubits |> Array.take dims
+                    let q = model.Velocities.Length
+                    let m = bitsFor (int64 (q - 1))
+                    let collisions = problem.Steps - 1
+                    // At ω = 1 the identity term vanishes and the flag alone encodes C.
+                    let perCollision = if problem.Relaxation = 1.0 then 1 else 2
+                    let first = positionQubits + m
+                    let reuse = problem.AncillaReuse && collisions > 0
 
-                let simAxisQubits =
-                    Array.map2
-                        (fun n b ->
-                            match b with
-                            | Periodic -> n
-                            | NoFlux -> n + 1)
-                        problem.AxisQubits
-                        problem.Boundaries
+                    // Each ancilla that reads 1 adds one, so the counter must hold
+                    // perCollision × collisions without wrapping back to 0.
+                    let counter =
+                        if reuse then
+                            Array.init (bitsFor (int64 perCollision * int64 collisions)) (fun k ->
+                                first + perCollision + k)
+                        else
+                            [||]
 
-                let positionQubits = Array.sum simAxisQubits
+                    let ancillaCount = if reuse then perCollision else perCollision * collisions
 
-                if positionQubits > 62 then
-                    validationError
-                        "AxisQubits"
-                        $"{positionQubits} position qubits; cell indices are 64-bit, so at most 62"
-                else
-                    match validateInitial shape (1L <<< positionQubits) problem.Initial with
-                    | Error e -> Error e
-                    | Ok() ->
-                        let offsets = Array.scan (+) 0 simAxisQubits |> Array.take dims
-                        let q = model.Velocities.Length
-                        let m = bitsFor (int64 (q - 1))
-                        let collisions = problem.Steps - 1
-                        // At ω = 1 the identity term vanishes and the flag alone encodes C.
-                        let perCollision = if problem.Relaxation = 1.0 then 1 else 2
-                        let first = positionQubits + m
-                        let reuse = problem.AncillaReuse && collisions > 0
+                    let padded (values: float[]) =
+                        Array.init (1 <<< m) (fun i -> if i < values.Length then values[i] else 0.0)
 
-                        // Each ancilla that reads 1 adds one, so the counter must hold
-                        // perCollision × collisions without wrapping back to 0.
-                        let counter =
-                            if reuse then
-                                Array.init (bitsFor (int64 perCollision * int64 collisions)) (fun k ->
-                                    first + perCollision + k)
-                            else
-                                [||]
+                    let aNorm = a |> Array.sumBy (fun x -> x * x) |> sqrt
+                    let omega = problem.Relaxation
+                    let alpha = (1.0 - omega) + omega * aNorm * sqrt (float q)
 
-                        let ancillaCount = if reuse then perCollision else perCollision * collisions
-
-                        let padded (values: float[]) =
-                            Array.init (1 <<< m) (fun i -> if i < values.Length then values[i] else 0.0)
-
-                        let aNorm = a |> Array.sumBy (fun x -> x * x) |> sqrt
-                        let omega = problem.Relaxation
-                        let alpha = (1.0 - omega) + omega * aNorm * sqrt (float q)
-
-                        Ok
-                            {
-                                Model = model
-                                Shape = shape
-                                SimulatedShape = simAxisQubits |> Array.map (fun n -> 1 <<< n)
-                                AxisOffsets = offsets
-                                SimulatedAxisQubits = simAxisQubits
-                                VelocityQubits = Array.init m (fun k -> positionQubits + k)
-                                Collisions = collisions
-                                PerCollision = perCollision
-                                FirstAncilla = first
-                                Counter = counter
-                                TotalQubits = first + ancillaCount + counter.Length
-                                EquilibriumDirections = padded a
-                                UniformDirections = padded (Array.create q (1.0 / sqrt (float q)))
-                                Normalisation = alpha
-                                SelectAngle = 2.0 * acos (sqrt (max 0.0 (1.0 - omega) / alpha))
-                                Mass = initialMass problem.Initial
-                            }
+                    Ok
+                        {
+                            Model = model
+                            Shape = shape
+                            SimulatedShape = simAxisQubits |> Array.map (fun n -> 1 <<< n)
+                            AxisOffsets = offsets
+                            SimulatedAxisQubits = simAxisQubits
+                            VelocityQubits = Array.init m (fun k -> positionQubits + k)
+                            Collisions = collisions
+                            PerCollision = perCollision
+                            FirstAncilla = first
+                            Counter = counter
+                            TotalQubits = first + ancillaCount + counter.Length
+                            EquilibriumDirections = padded a
+                            UniformDirections = padded (Array.create q (1.0 / sqrt (float q)))
+                            Normalisation = alpha
+                            SelectAngle = 2.0 * acos (sqrt (max 0.0 (1.0 - omega) / alpha))
+                            Mass = initialMass problem.Initial
+                        }
 
     // ========================================================================
     // GATE BUILDING BLOCKS
@@ -974,7 +973,7 @@ module QuantumLatticeBoltzmann =
                     | Profiles profiles -> Array.init dims (fun d -> profiles[d].[o[d]]) |> Array.fold (*) 1.0
                     | Field values -> values[int (cellIndex layout.Shape o)]
 
-                let rho0 = Array.init simCells (fun index -> initialAt (simCell index))
+                let rho0 = Array.init simCells (simCell >> initialAt)
                 let mutable f = Array.init q (fun i -> rho0 |> Array.map (fun r -> a[i] * r))
 
                 let stream (f: float[][]) =
@@ -1115,7 +1114,7 @@ module QuantumLatticeBoltzmann =
             let mutable first = ValueNone
             let mutable failure = ValueNone
 
-            while passes < needed && runs < limit && ValueOption.isNone failure do
+            while passes < needed && runs < limit && failure.IsNone do
                 cancellationToken.ThrowIfCancellationRequested()
 
                 match! run () with
@@ -1126,7 +1125,7 @@ module QuantumLatticeBoltzmann =
                     if passed state then
                         passes <- passes + 1
 
-                        if ValueOption.isNone first then
+                        if first.IsNone then
                             first <- ValueSome state
 
             return
@@ -1152,109 +1151,108 @@ module QuantumLatticeBoltzmann =
         (backend: IQuantumBackend)
         (cancellationToken: CancellationToken)
         : Task<QuantumResult<QlbmResult>> =
-        task {
-            if shots < 1 then
-                return validationError "Shots" "at least one shot"
-            else
-                match layoutOf problem with
+        if shots < 1 then task {
+            return validationError "Shots" "at least one shot"
+        } else task {
+            match layoutOf problem with
+            | Error e -> return Error e
+            | Ok layout ->
+                let problemText =
+                    $"Lattice Boltzmann ({problem.Lattice}, %A{layout.Shape} cells, %d{problem.Steps} steps)"
+
+                match UnifiedBackend.requireRunnableQubits "Qubits" problemText layout.TotalQubits backend with
                 | Error e -> return Error e
-                | Ok layout ->
-                    let problemText =
-                        $"Lattice Boltzmann ({problem.Lattice}, %A{layout.Shape} cells, {problem.Steps} steps)"
+                | Ok() ->
+                    let circuit = circuitOf problem layout
+                    let operations = getGates circuit |> List.map QuantumOperation.Gate
+                    let reuse = layout.Counter.Length > 0
 
-                    match UnifiedBackend.requireRunnableQubits "Qubits" problemText layout.TotalQubits backend with
-                    | Error e -> return Error e
-                    | Ok() ->
-                        let circuit = circuitOf problem layout
-                        let operations = getGates circuit |> List.map QuantumOperation.Gate
-                        let reuse = layout.Counter.Length > 0
+                    let wholeCircuit () =
+                        task {
+                            let! state =
+                                backend.ExecuteToStateAsync (CircuitWrapper(circuit) :> ICircuit) cancellationToken
 
-                        let wholeCircuit () =
+                            return state |> Result.map (fun s -> s, true, 1)
+                        }
+
+                    // Asked up front on a one-qubit probe, so a whole-circuit backend is never
+                    // asked for an initial 2^n state.
+                    let refuses =
+                        WholeCircuit.refusesIncremental
+                            backend
+                            (QuantumState.StateVector(LocalSimulator.StateVector.init 1))
+
+                    let stepped () =
+                        match backend.InitializeState layout.TotalQubits with
+                        | Error e -> Task.FromResult(Error e)
+                        | Ok initial -> UnifiedBackend.applySequenceAsync backend operations initial cancellationToken
+
+                    // A state-vector backend applies each Reset to one sampled trajectory, so
+                    // all shots of a run share its mid-circuit outcomes. With ancilla reuse,
+                    // runs repeat until two pass every collision (counter 0): the first one's
+                    // state is the post-selected state the shots are sampled from, and the run
+                    // count gives the unbiased pass-probability estimate 1/(runs − 1).
+                    let passedEveryCollision (state: QuantumState) =
+                        state
+                        |> QuantumState.foldOutcomes
+                            (fun acc bit p -> if layout.Counter |> Array.forall (fun q -> bit q = 0) then acc + p else acc)
+                            0.0
+                        |> Option.exists (fun p -> p > 0.5)
+
+                    let! executed =
+                        if refuses then
+                            wholeCircuit ()
+                        else
                             task {
-                                let! state =
-                                    backend.ExecuteToStateAsync (CircuitWrapper(circuit) :> ICircuit) cancellationToken
+                                let needed, passed =
+                                    if reuse then 2, passedEveryCollision else 1, (fun _ -> true)
 
-                                return state |> Result.map (fun s -> s, true, 1)
+                                match!
+                                    runUntilPassed stepped passed needed (max 2 shots) cancellationToken
+                                with
+                                | Error e when UnifiedBackend.isIncrementalUnsupported e -> return! wholeCircuit ()
+                                | other -> return other |> Result.map (fun (s, runs) -> s, false, runs)
                             }
 
-                        // Asked up front on a one-qubit probe, so a whole-circuit backend is never
-                        // asked for an initial 2^n state.
-                        let refuses =
-                            WholeCircuit.refusesIncremental
-                                backend
-                                (QuantumState.StateVector(LocalSimulator.StateVector.init 1))
+                    match executed with
+                    | Error e -> return Error e
+                    | Ok(state, whole, runs) ->
+                        // Every shot a device recorded; `shots` samples of a computed state.
+                        let measured =
+                            QuantumState.recordedShots state
+                            |> Option.defaultWith (fun () -> QuantumState.measure state shots)
 
-                        let stepped () =
-                            match backend.InitializeState layout.TotalQubits with
-                            | Error e -> Task.FromResult(Error e)
-                            | Ok initial -> UnifiedBackend.applySequenceAsync backend operations initial cancellationToken
+                        let read = readout layout measured
+                        let keptFraction = float read.Kept / float (max 1 measured.Length)
+                        let passEstimate = if reuse && not whole then 1.0 / float (runs - 1) else 1.0
 
-                        // A state-vector backend applies each Reset to one sampled trajectory, so
-                        // all shots of a run share its mid-circuit outcomes. With ancilla reuse,
-                        // runs repeat until two pass every collision (counter 0): the first one's
-                        // state is the post-selected state the shots are sampled from, and the run
-                        // count gives the unbiased pass-probability estimate 1/(runs − 1).
-                        let passedEveryCollision (state: QuantumState) =
-                            state
-                            |> QuantumState.foldOutcomes
-                                (fun acc bit p -> if layout.Counter |> Array.forall (fun q -> bit q = 0) then acc + p else acc)
-                                0.0
-                            |> Option.exists (fun p -> p > 0.5)
-
-                        let! executed =
-                            if refuses then
-                                wholeCircuit ()
-                            else
-                                task {
-                                    let needed, passed =
-                                        if reuse then 2, passedEveryCollision else 1, (fun _ -> true)
-
-                                    match!
-                                        runUntilPassed stepped passed needed (max 2 shots) cancellationToken
-                                    with
-                                    | Error e when UnifiedBackend.isIncrementalUnsupported e -> return! wholeCircuit ()
-                                    | other -> return other |> Result.map (fun (s, runs) -> s, false, runs)
-                                }
-
-                        match executed with
-                        | Error e -> return Error e
-                        | Ok(state, whole, runs) ->
-                            // Every shot a device recorded; `shots` samples of a computed state.
-                            let measured =
-                                QuantumState.recordedShots state
-                                |> Option.defaultWith (fun () -> QuantumState.measure state shots)
-
-                            let read = readout layout measured
-                            let keptFraction = float read.Kept / float (max 1 measured.Length)
-                            let passEstimate = if reuse && not whole then 1.0 / float (runs - 1) else 1.0
-
-                            if read.Kept = 0 then
-                                return
-                                    Error(
-                                        QuantumError.OperationError(
-                                            "QuantumLatticeBoltzmann",
-                                            $"none of {measured.Length} shots passed post-selection; run more shots or fewer steps"
-                                        )
+                        if read.Kept = 0 then
+                            return
+                                Error(
+                                    QuantumError.OperationError(
+                                        "QuantumLatticeBoltzmann",
+                                        $"none of {measured.Length} shots passed post-selection; run more shots or fewer steps"
                                     )
-                            else
-                                return
-                                    Ok
-                                        {
-                                            Concentration =
-                                                {
-                                                    Shape = layout.Shape
-                                                    Boundaries = problem.Boundaries
-                                                    Density = read.Density
-                                                    Mass = layout.Mass
-                                                }
-                                            Shots = measured.Length
-                                            KeptShots = read.Kept
-                                            SuccessProbability = keptFraction * passEstimate
-                                            Qubits = layout.TotalQubits
-                                            Gates = List.length circuit.Gates
-                                            Collisions = layout.Collisions
-                                            BackendName = backend.Name
-                                            WholeCircuit = whole
-                                            Trajectories = runs
-                                        }
+                                )
+                        else
+                            return
+                                Ok
+                                    {
+                                        Concentration =
+                                            {
+                                                Shape = layout.Shape
+                                                Boundaries = problem.Boundaries
+                                                Density = read.Density
+                                                Mass = layout.Mass
+                                            }
+                                        Shots = measured.Length
+                                        KeptShots = read.Kept
+                                        SuccessProbability = keptFraction * passEstimate
+                                        Qubits = layout.TotalQubits
+                                        Gates = List.length circuit.Gates
+                                        Collisions = layout.Collisions
+                                        BackendName = backend.Name
+                                        WholeCircuit = whole
+                                        Trajectories = runs
+                                    }
         }

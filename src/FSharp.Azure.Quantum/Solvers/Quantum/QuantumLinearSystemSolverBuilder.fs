@@ -191,12 +191,12 @@ module QuantumLinearSystemSolver =
 
         elif
             not problem.Matrix.IsDiagonal
-            && problem.EigenvalueQubits > FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits
+            && problem.EigenvalueQubits > HHL.MaxEigenvalueQubits
         then
             Error(
                 QuantumError.ValidationError(
                     "EigenvalueQubits",
-                    $"a non-diagonal matrix inverts with a rotation multiplexed over 2^k eigenvalue bins, so at most {FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits} eigenvalue qubits, got {problem.EigenvalueQubits}"
+                    $"a non-diagonal matrix inverts with a rotation multiplexed over 2^k eigenvalue bins, so at most {HHL.MaxEigenvalueQubits} eigenvalue qubits, got {problem.EigenvalueQubits}"
                 )
             )
 

@@ -42,10 +42,7 @@ module WingLiftBuilderTests =
             backend (LocalBackend.LocalBackend())
         }
 
-    [<Theory>]
-    [<InlineData(2)>]
-    [<InlineData(4)>]
-    [<InlineData(16)>]
+    [<Theory; InlineData(2); InlineData(4); InlineData(16)>]
     let ``A flat plate lifts with slope 2π about its quarter chord at any panel count`` (panelCount: int) =
         let loads = wing FlatPlate 5.0 panelCount 6 |> ok |> classicalReference |> ok
         Assert.Equal(2.0 * Math.PI * 5.0 * Math.PI / 180.0, loads.SectionLiftCoefficient, 10)
@@ -180,7 +177,7 @@ module WingLiftBuilderTests =
     let ``solveAsync honours a cancelled token`` () : Task =
         task {
             use cancelled = new CancellationTokenSource()
-            cancelled.Cancel()
+            do! cancelled.CancelAsync()
             let problem = wing (Naca4 "2412") 4.0 4 5 |> ok
 
             let! _ =

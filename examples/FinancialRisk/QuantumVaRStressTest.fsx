@@ -172,7 +172,7 @@ let syntheticReturns =
 
 let dataDescription =
     match returnsPath with
-    | Some path -> sprintf "returns from %s" path
+    | Some path -> $"returns from %s{path}"
     | None -> sprintf "%s synthetic returns (seeded normal, drawn by this script)" (simulationPaths.ToString "N0")
 
 // ==============================================================================

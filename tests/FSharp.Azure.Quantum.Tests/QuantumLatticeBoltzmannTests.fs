@@ -346,8 +346,7 @@ module QuantumLatticeBoltzmannTests =
 
     let private case name = cases |> List.find (fst >> (=) name) |> snd
 
-    [<Theory>]
-    [<MemberData(nameof caseNames)>]
+    [<Theory; MemberData(nameof caseNames)>]
     let ``The post-selected circuit state is the classical lattice Boltzmann density`` (name: string) =
         let problem = case name
         let quantum = exactDensity problem
@@ -355,8 +354,7 @@ module QuantumLatticeBoltzmannTests =
         let worst = Array.map2 (fun q r -> abs (q - r)) quantum reference |> Array.max
         Assert.True(worst < 1e-12, $"{name}: largest difference {worst}")
 
-    [<Theory>]
-    [<MemberData(nameof caseNames)>]
+    [<Theory; MemberData(nameof caseNames)>]
     let ``The classical reference conserves mass`` (name: string) =
         let problem = case name
         let reference = classicalReference problem |> ok
@@ -514,9 +512,7 @@ module QuantumLatticeBoltzmannTests =
                     "Rigetti", CloudBackends.CloudBackendFactory.createRigetti http url "rigetti.sim.qvm" 100
                     "IonQ", CloudBackends.CloudBackendFactory.createIonQ http url "ionq.simulator" 100
                 ] do
-                let! result = runAsync (case "D1Q2 point, periodic, ω = 1") 100 backend CancellationToken.None
-
-                match result with
+                match! runAsync (case "D1Q2 point, periodic, ω = 1") 100 backend CancellationToken.None with
                 | Ok _ -> Assert.Fail($"{name}: a job to an unreachable workspace cannot succeed")
                 | Error e ->
                     Assert.False(
@@ -536,9 +532,7 @@ module QuantumLatticeBoltzmannTests =
     let ``A circuit wider than the backend runs is refused before anything is submitted`` () : Task =
         task {
             let stub = CapacityStubBackend("stub-6", Some 6)
-            let! result = runAsync (case "D1Q2 point, periodic, ω = 1") 100 stub CancellationToken.None
-
-            match result with
+            match! runAsync (case "D1Q2 point, periodic, ω = 1") 100 stub CancellationToken.None with
             | Ok _ -> Assert.Fail("7 qubits on a 6-qubit backend must be refused")
             | Error e ->
                 Assert.Contains("needs 7 qubits", e.Message)
@@ -580,8 +574,7 @@ module QuantumLatticeBoltzmannTests =
     // ANCILLA REUSE
     // ========================================================================
 
-    [<Theory>]
-    [<MemberData(nameof caseNames)>]
+    [<Theory; MemberData(nameof caseNames)>]
     let ``With ancilla reuse a run that passes every collision holds the classical density`` (name: string) =
         let problem = { case name with AncillaReuse = true }
         let quantum = acceptedDensity problem
@@ -732,7 +725,7 @@ module QuantumLatticeBoltzmannTests =
     let ``A cancelled run stops before simulating`` () : Task =
         task {
             use cancelled = new CancellationTokenSource()
-            cancelled.Cancel()
+            do! cancelled.CancelAsync()
             let problem = { case "D1Q2 plume, flow, ω < 1" with AncillaReuse = true }
 
             let! _ =
@@ -780,8 +773,7 @@ module QuantumLatticeBoltzmannTests =
                     yield [| box lattice; box omega |]
         }
 
-    [<Theory>]
-    [<MemberData(nameof flowCases)>]
+    [<Theory; MemberData(nameof flowCases)>]
     let ``A point source drifts at u and spreads at the stated diffusivity along the flow`` (lattice: Lattice) (omega: float) =
         let dims = (latticeModel lattice).Dimensions
         let steps = 64

@@ -138,7 +138,7 @@ module QuantumLinearSystemSolverBuilderTests =
         for qubits in [ 21; 31; 32 ] do
             match build qubits with
             | Error(QuantumError.ValidationError("EigenvalueQubits", reason)) -> Assert.Contains("2^k", reason)
-            | other -> Assert.Fail($"{qubits} eigenvalue qubits: expected a refusal, got %A{other}")
+            | other -> Assert.Fail($"%d{qubits} eigenvalue qubits: expected a refusal, got %A{other}")
 
         Assert.Empty(stub.Widths)
         Assert.True(Result.isOk (build FSharp.Azure.Quantum.Algorithms.HHL.MaxEigenvalueQubits))
