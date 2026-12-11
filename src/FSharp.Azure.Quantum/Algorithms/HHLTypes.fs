@@ -310,137 +310,155 @@ module HHLTypes =
     // CONDITION NUMBER ESTIMATION
     // ========================================================================
 
+    /// Smallest and largest eigenvalue of the symmetric tridiagonal matrix with diagonal
+    /// `alpha` and off-diagonal `beta`, by Sturm-sequence bisection.
+    let private tridiagonalExtremes (alpha: float[]) (beta: float[]) : float * float =
+        let m = alpha.Length
+        let offDiagonal i = if i < 0 || i >= m - 1 then 0.0 else abs beta[i]
+
+        // Eigenvalues below x: negative pivots of the LDLᵀ factorisation of T − xI.
+        let countBelow (x: float) =
+            let rec count i (pivot: float) below =
+                if i = m then
+                    below
+                else
+                    let raw =
+                        if i = 0 then
+                            alpha[0] - x
+                        else
+                            alpha[i] - x - beta[i - 1] * beta[i - 1] / pivot
+
+                    let next = if raw = 0.0 then -1e-300 else raw
+                    count (i + 1) next (if next < 0.0 then below + 1 else below)
+
+            count 0 1.0 0
+
+        // Gershgorin interval: holds every eigenvalue.
+        let lower = Array.init m (fun i -> alpha[i] - offDiagonal (i - 1) - offDiagonal i) |> Array.min
+        let upper = Array.init m (fun i -> alpha[i] + offDiagonal (i - 1) + offDiagonal i) |> Array.max
+
+        // k-th smallest eigenvalue, k from 1: more than k − 1 eigenvalues lie below any x above it.
+        let eigenvalue k =
+            let rec bisect lo hi steps =
+                let mid = 0.5 * (lo + hi)
+
+                if steps = 0 || mid <= lo || mid >= hi then mid
+                elif countBelow mid >= k then bisect lo mid (steps - 1)
+                else bisect mid hi (steps - 1)
+
+            bisect lower upper 200
+
+        (eigenvalue 1, eigenvalue m)
+
+    /// Smallest and largest eigenvalue of `apply`, a Hermitian operator on vectors of length
+    /// `n`, by Lanczos with full reorthogonalisation from a fixed seeded start. Both are Ritz
+    /// values, so they lie inside the spectrum: the smallest is approached from above, the
+    /// largest from below, both at a rate set by the square root of the relative gap to the
+    /// next eigenvalue. Stops when neither moves by more than `tolerance` of itself in a step,
+    /// at an invariant subspace, or after min(n, maxSteps) steps.
+    let private lanczosExtremes (n: int) (apply: Complex[] -> Complex[]) (maxSteps: int) (tolerance: float) : float * float =
+        let inner (a: Complex[]) (b: Complex[]) =
+            Array.fold2 (fun acc (x: Complex) (y: Complex) -> acc + Complex.Conjugate x * y) Complex.Zero a b
+
+        let norm (v: Complex[]) = sqrt (inner v v).Real
+
+        // Gram–Schmidt against every basis vector, twice ("twice is enough" for orthogonality to
+        // working precision). In place on a fresh copy: this is the O(n·m) inner loop.
+        let orthogonalise (basis: Complex[] list) (w: Complex[]) =
+            let v = Array.copy w
+
+            for _ in 1..2 do
+                for q in basis do
+                    let projection = inner q v
+
+                    for i in 0 .. n - 1 do
+                        v[i] <- v[i] - projection * q[i]
+
+            v
+
+        let rng = Random(42)
+        let start = Array.init n (fun _ -> Complex(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5))
+        let steps = min n maxSteps
+
+        let rec iterate (basis: Complex[] list) (alphas: float list) (betas: float list) (previous: (float * float) voption) =
+            let q = List.head basis
+            let image = apply q
+            let alphas = (inner q image).Real :: alphas
+            let residual = orthogonalise basis image
+            let beta = norm residual
+
+            let (low, high) as extremes =
+                tridiagonalExtremes (alphas |> List.rev |> Array.ofList) (betas |> List.rev |> Array.ofList)
+
+            let settled =
+                match previous with
+                | ValueSome(lastLow, lastHigh) ->
+                    abs (low - lastLow) <= tolerance * abs low
+                    && abs (high - lastHigh) <= tolerance * abs high
+                | ValueNone -> false
+
+            let invariant = beta <= 1e-12 * max (abs low) (abs high)
+
+            if settled || invariant || alphas.Length >= steps then
+                extremes
+            else
+                iterate (Array.map (fun c -> c / beta) residual :: basis) alphas (beta :: betas) (ValueSome extremes)
+
+        let scale = norm start
+
+        if n = 0 || scale = 0.0 then
+            (0.0, 0.0)
+        else
+            iterate [ Array.map (fun c -> c / scale) start ] [] [] ValueNone
+
+    let private multiply (matrix: HermitianMatrix) (x: Complex[]) : Complex[] =
+        let n = matrix.Dimension
+
+        Array.init n (fun i ->
+            let mutable sum = Complex.Zero
+
+            for j in 0 .. n - 1 do
+                sum <- sum + matrix.Elements[i * n + j] * x[j]
+
+            sum)
+
     /// <summary>
-    /// Estimate largest eigenvalue of Hermitian matrix using Power Iteration.
+    /// Largest eigenvalue magnitude of a Hermitian matrix, by Lanczos iteration.
     /// </summary>
     /// <param name="matrix">Hermitian matrix</param>
-    /// <param name="maxIterations">Maximum iterations (default: 100)</param>
-    /// <param name="tolerance">Convergence tolerance (default: 1e-6)</param>
-    /// <returns>Estimated largest eigenvalue (magnitude)</returns>
+    /// <param name="maxIterations">Most Lanczos steps (matrix-vector products)</param>
+    /// <param name="tolerance">Relative convergence tolerance</param>
+    /// <returns>max |λ|, approached from below</returns>
     /// <remarks>
-    /// Power Iteration Algorithm:
-    /// 1. Start with random vector v₀
-    /// 2. Iterate: vₖ₊₁ = A·vₖ / ||A·vₖ||
-    /// 3. Eigenvalue estimate: λ = vₖᵀ·A·vₖ / vₖᵀ·vₖ
-    ///
-    /// Converges to dominant eigenvalue (largest magnitude).
-    /// For Hermitian matrices, all eigenvalues are real.
+    /// Both ends of the spectrum are tracked, so eigenvalues +λ and −λ of equal magnitude (every
+    /// Hermitian embedding [[0, A], [A†, 0]] has them) give λ.
     /// </remarks>
     let estimateMaxEigenvalue (matrix: HermitianMatrix) (maxIterations: int) (tolerance: float) : float =
-
-        let n = matrix.Dimension
-
-        // Matrix-vector multiplication: y = A·x (idiomatic F# - using fold for Complex)
-        let matVecMult (x: Complex[]) : Complex[] =
-            Array.init n (fun i ->
-                [| 0 .. n - 1 |]
-                |> Array.fold
-                    (fun sum j ->
-                        let aij = matrix.Elements[i * n + j]
-                        sum + aij * x[j])
-                    Complex.Zero)
-
-        // Vector norm
-        let norm (v: Complex[]) : float =
-            v |> Array.sumBy (fun c -> c.Magnitude * c.Magnitude) |> sqrt
-
-        // Normalize vector
-        let normalize (v: Complex[]) : Complex[] =
-            let n = norm v
-            if n < 1e-15 then v else Array.map (fun c -> c / n) v
-
-        // Rayleigh quotient: λ = xᵀAx / xᵀx
-        let rayleighQuotient (x: Complex[]) : float =
-            let ax = matVecMult x
-
-            let numerator =
-                Array.zip x ax
-                |> Array.sumBy (fun (xi, axi) -> (Complex.Conjugate(xi) * axi).Real)
-
-            let denominator = x |> Array.sumBy (fun xi -> xi.Magnitude * xi.Magnitude)
-            numerator / denominator
-
-        // Initialize with random vector (seeded for reproducibility)
-        let rng = Random(42)
-        let v0 = Array.init n (fun _ -> Complex(rng.NextDouble(), rng.NextDouble()))
-        let v0Normalized = normalize v0
-
-        // Power iteration (tail-recursive)
-        let rec iterate (v: Complex[]) (prevEigenvalue: float) (iter: int) : float =
-            if iter >= maxIterations then
-                abs prevEigenvalue
-            else
-                // v_{k+1} = A·v_k
-                let vNext = v |> matVecMult |> normalize
-
-                // Estimate eigenvalue
-                let eigenvalue = rayleighQuotient vNext
-
-                // Check convergence
-                if abs (eigenvalue - prevEigenvalue) < tolerance then
-                    abs eigenvalue
-                else
-                    iterate vNext eigenvalue (iter + 1)
-
-        iterate v0Normalized 0.0 0
+        let (low, high) = lanczosExtremes matrix.Dimension (multiply matrix) maxIterations tolerance
+        max (abs low) (abs high)
 
     /// <summary>
-    /// Estimate smallest eigenvalue of Hermitian matrix using Inverse Power Iteration.
+    /// Smallest eigenvalue magnitude of a Hermitian matrix, from matrix-vector products alone.
     /// </summary>
-    /// <param name="matrix">Hermitian matrix (must be invertible)</param>
-    /// <param name="maxIterations">Maximum iterations (default: 100)</param>
-    /// <param name="tolerance">Convergence tolerance (default: 1e-6)</param>
-    /// <returns>Estimated smallest eigenvalue (magnitude)</returns>
+    /// <param name="matrix">Hermitian matrix</param>
+    /// <param name="maxIterations">Most Lanczos steps (each two matrix-vector products)</param>
+    /// <param name="tolerance">Relative convergence tolerance</param>
+    /// <returns>min |λ|, approached from above</returns>
     /// <remarks>
-    /// Inverse Power Iteration: Apply power iteration to A⁻¹
-    /// Converges to smallest eigenvalue of A.
-    ///
-    /// For production: This uses Gaussian elimination for matrix inversion.
-    /// For very large matrices, use iterative solvers (Conjugate Gradient, GMRES).
+    /// Lanczos on A², whose smallest eigenvalue is min λ²: the smallest |λ| of an indefinite
+    /// matrix lies inside its spectrum, where Lanczos on A itself converges slowly. No system
+    /// is solved and no decomposition of A is computed.
     /// </remarks>
     let estimateMinEigenvalue (matrix: HermitianMatrix) (maxIterations: int) (tolerance: float) : float =
-
         let n = matrix.Dimension
 
-        // For diagonal matrices, just find minimum
         if matrix.IsDiagonal then
-            let eigenvalues =
-                [|
-                    for i in 0 .. n - 1 do
-                        yield matrix.Elements[i * n + i].Real
-                |]
-
-            eigenvalues |> Array.map abs |> Array.min
+            Array.init n (fun i -> abs matrix.Elements[i * n + i].Real) |> Array.min
         else
-            // For general matrices: use shift-and-invert
-            // Apply power iteration to (A - σI)⁻¹ where σ is close to smallest eigenvalue
-            // Simplified: just use reciprocal of max eigenvalue of A⁻¹
+            let (low, _) =
+                lanczosExtremes n (multiply matrix >> multiply matrix) maxIterations tolerance
 
-            // Note: Full matrix inversion is expensive O(n³)
-            // For production large matrices, use sparse solvers
-
-            // Placeholder: Estimate using power iteration on A with shift
-            // True implementation would solve (A - σI)x = b iteratively
-
-            // Fallback: Use Gershgorin circle theorem for bounds
-            let gershgorinBound =
-                [|
-                    for i in 0 .. n - 1 do
-                        let aii = matrix.Elements[i * n + i].Real
-
-                        let rowSum =
-                            [|
-                                for j in 0 .. n - 1 do
-                                    if i <> j then
-                                        yield matrix.Elements[i * n + j].Magnitude
-                            |]
-                            |> Array.sum
-
-                        yield abs (aii - rowSum)
-                |]
-                |> Array.min
-
-            max gershgorinBound 1e-10 // Avoid zero
+            sqrt (max 0.0 low)
 
     /// <summary>
     /// Calculate condition number κ = λ_max / λ_min for Hermitian matrix.
@@ -456,7 +474,7 @@ module HHLTypes =
     /// HHL success probability: P ∝ 1/κ²
     ///
     /// For diagonal matrices: exact calculation
-    /// For general matrices: estimated using power iteration (fast approximation)
+    /// For general matrices: estimated by Lanczos iteration (matrix-vector products only)
     /// </remarks>
     let calculateConditionNumber (matrix: HermitianMatrix) : HermitianMatrix =
         match matrix.ConditionNumber with

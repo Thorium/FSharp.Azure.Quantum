@@ -1081,6 +1081,61 @@ type CSharpBuilders private () =
         : Task<QuantumResult<FluidFlow.FlowSolution>> =
         FluidFlow.solveAsync problem cancellationToken
 
+    // ============================================================================
+    // WING LIFT (potential flow by HHL)
+    // ============================================================================
+
+    /// <summary>
+    /// A validated wing-lift problem in physical units: the same checks as the F#
+    /// <c>wingLift { }</c> builder (attached, incompressible flow).
+    /// </summary>
+    /// <param name="airfoil">Wing section, e.g. <c>WingLift.Airfoil.NewNaca4("2412")</c> or <c>WingLift.Airfoil.FlatPlate</c></param>
+    /// <param name="chord">Chord length (m)</param>
+    /// <param name="angleOfAttack">Angle of attack (degrees)</param>
+    /// <param name="airspeed">Airspeed (m/s)</param>
+    /// <param name="backend">Quantum backend (REQUIRED - RULE1 compliance)</param>
+    /// <param name="span">Wing span (m); section results only when null</param>
+    /// <param name="panels">Panels along the chord, a power of 2</param>
+    /// <param name="eigenvalueQubits">Qubits of the HHL eigenvalue register</param>
+    /// <param name="airDensity">Air density (kg/m³)</param>
+    /// <param name="speedOfSound">Speed of sound (m/s)</param>
+    static member WingLiftProblem
+        (
+            airfoil: WingLift.Airfoil,
+            chord: float,
+            angleOfAttack: float,
+            airspeed: float,
+            backend: IQuantumBackend,
+            [<Optional>] span: Nullable<float>,
+            [<Optional; DefaultParameterValue(4)>] panels: int,
+            [<Optional; DefaultParameterValue(6)>] eigenvalueQubits: int,
+            [<Optional; DefaultParameterValue(1.225)>] airDensity: float,
+            [<Optional; DefaultParameterValue(340.3)>] speedOfSound: float
+        ) : QuantumResult<WingLift.LiftProblem> =
+        WingLift.problemOf
+            {
+                Airfoil = if isNull (box airfoil) then None else Some airfoil
+                Chord = chord
+                Span = if span.HasValue then ValueSome span.Value else ValueNone
+                AngleOfAttack = angleOfAttack
+                Airspeed = airspeed
+                AirDensity = airDensity
+                SpeedOfSound = speedOfSound
+                Panels = panels
+                EigenvalueQubits = eigenvalueQubits
+                Backend = ValueSome backend
+            }
+
+    /// <summary>Qubits and gates of a wing-lift circuit; runs nothing.</summary>
+    static member EstimateWingLift(problem: WingLift.LiftProblem) : QuantumResult<WingLift.LiftEstimate> =
+        WingLift.estimate problem
+
+    /// <summary>Run a wing-lift problem on its backend (enables async/await).</summary>
+    static member SolveWingLiftAsync
+        (problem: WingLift.LiftProblem, [<Optional>] cancellationToken: CancellationToken)
+        : Task<QuantumResult<WingLift.LiftSolution>> =
+        WingLift.solveAsync problem cancellationToken
+
 // ============================================================================
 // QUANTUM BACKEND EXTENSIONS - Task-based Async for C#
 // ============================================================================

@@ -451,8 +451,8 @@ module HHL =
                     let absEigenvalues = diagonalEigenvalues |> Array.map abs
                     (Array.min absEigenvalues, Array.max absEigenvalues)
                 else
-                    let maxEig = abs (HHLTypes.estimateMaxEigenvalue intent.Matrix 100 1e-6)
-                    let minEig = abs (HHLTypes.estimateMinEigenvalue intent.Matrix 100 1e-6)
+                    let maxEig = abs (HHLTypes.estimateMaxEigenvalue intent.Matrix 1000 1e-9)
+                    let minEig = abs (HHLTypes.estimateMinEigenvalue intent.Matrix 1000 1e-9)
                     (minEig, maxEig)
 
             if minEig < intent.MinEigenvalue then
@@ -651,13 +651,35 @@ module HHL =
 
                 let! pauliHamiltonian = TrotterSuzuki.decomposeMatrixToPauli matrix2D
 
-                let trotterSteps = max 10 (2 * intent.QpePrecision)
+                // Eigenvalue qubit j applies U^(2^j), U = exp(−iA·baseTime). QPE reads the phases
+                // of ONE unitary, so every power is the same Trotter step repeated: 2^j times as
+                // many steps for 2^j times the time. Terms that all commute split exactly in a
+                // single step. Otherwise the step is sized so that its second-order error,
+                // about (‖A‖·Δt)²/12 with ‖A‖·baseTime = π/2, stays below the phase register's
+                // resolution 2^(2−k): 2^(k/2)/2 steps per baseTime.
+                let commutes (a: TrotterSuzuki.PauliString) (b: TrotterSuzuki.PauliString) =
+                    let clashes =
+                        Array.fold2
+                            (fun count pa pb -> if pa <> 'I' && pb <> 'I' && pa <> pb then count + 1 else count)
+                            0
+                            a.Operators
+                            b.Operators
+
+                    clashes % 2 = 0
+
+                let allCommute =
+                    pauliHamiltonian.Terms
+                    |> List.forall (fun a -> pauliHamiltonian.Terms |> List.forall (commutes a))
+
+                let stepsPerBaseTime =
+                    max 2 (int (ceil (sqrt (float (1 <<< intent.EigenvalueQubits)) / 2.0)))
+
                 let trotterOrder = 2
 
-                let buildControlledEvolutionOps (controlQubit: int) (time: float) : QuantumOperation list =
+                let buildControlledEvolutionOps (controlQubit: int) (power: int) (time: float) : QuantumOperation list =
                     let config: TrotterSuzuki.TrotterConfig =
                         {
-                            NumSteps = trotterSteps
+                            NumSteps = if allCommute then 1 else stepsPerBaseTime <<< power
                             Time = time
                             Order = trotterOrder
                         }
@@ -677,7 +699,7 @@ module HHL =
                     eigenQubits
                     |> List.collect (fun j ->
                         let time = baseTime * float (1 <<< j)
-                        buildControlledEvolutionOps j time)
+                        buildControlledEvolutionOps j j time)
 
                 let calculatePhaseAngle (k: int) (inverse: bool) : float =
                     let angle = 2.0 * Math.PI / float (1 <<< k)
@@ -801,7 +823,7 @@ module HHL =
                         eigenQubits
                         |> List.collect (fun j ->
                             let time = -baseTime * float (1 <<< j)
-                            buildControlledEvolutionOps j time)
+                            buildControlledEvolutionOps j j time)
 
                     let hadamardsUncompute =
                         eigenQubits |> List.map (CircuitBuilder.H >> QuantumOperation.Gate)

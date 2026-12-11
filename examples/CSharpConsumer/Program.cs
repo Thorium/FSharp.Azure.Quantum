@@ -73,6 +73,37 @@ namespace CSharpConsumer
                     Console.WriteLine($"Run failed: {flow.ErrorValue}");
                 }
             }
+
+            // 4. Wing lift (potential flow by HHL)
+            Console.WriteLine("\n--- Testing WingLift ---");
+
+            var wing = FSharp.Azure.Quantum.CSharpBuilders.WingLiftProblem(
+                airfoil: WingLift.Airfoil.NewNaca4("2412"),
+                chord: 1.5,
+                angleOfAttack: 4.0,
+                airspeed: 60.0,
+                backend: new FSharp.Azure.Quantum.Backends.LocalBackend.LocalBackend(),
+                span: 10.0);
+
+            if (wing.IsError)
+            {
+                Console.WriteLine($"Problem refused: {wing.ErrorValue}");
+            }
+            else
+            {
+                var lift = await FSharp.Azure.Quantum.CSharpBuilders.SolveWingLiftAsync(wing.ResultValue);
+
+                if (lift.IsOk)
+                {
+                    var loads = lift.ResultValue.Loads;
+                    Console.WriteLine($"Section c_l: {loads.SectionLiftCoefficient:F4}; wing lift: {loads.Wing.Value.Lift:F0} N");
+                    Console.WriteLine($"Residual {lift.ResultValue.Residual:F3} on {lift.ResultValue.Qubits} qubits");
+                }
+                else
+                {
+                    Console.WriteLine($"Run failed: {lift.ErrorValue}");
+                }
+            }
         }
     }
 }

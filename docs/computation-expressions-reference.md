@@ -7,7 +7,7 @@ This page lists every computation expression (CE) in FSharp.Azure.Quantum with i
 Computation expressions give a declarative way to describe quantum problems, circuits and schedules. Each CE has its own custom operations. What a CE returns differs between builders, so each section below states the result type:
 
 - **Problem builders** (`constraintSolver`, `patternMatcher`, `quantumTreeSearch`, `graphColoring`, `circuit`) return the problem or circuit and throw an exception if validation fails.
-- **Validated problem builders** (`periodFinder`, `phaseEstimator`, `quantumArithmetic`, `linearSystemSolver`, `fluidFlow`) return `Result<Problem, QuantumError>`; pass the `Ok` value to the module's solve function.
+- **Validated problem builders** (`periodFinder`, `phaseEstimator`, `quantumArithmetic`, `linearSystemSolver`, `fluidFlow`, `wingLift`) return `Result<Problem, QuantumError>`; pass the `Ok` value to the module's solve function.
 - **Run-on-evaluation builders** (the ML builders, `anomalyDetection`, `similaritySearch`, `coverageOptimizer`, `resourcePairing`, `packingOptimizer`, `constraintScheduler`, `socialNetwork`, `quantumRiskEngine`, `drugDiscovery`) start the work when the CE is evaluated and return a `Task<QuantumResult<_>>` (`QuantumResult<_>` is `Result<_, QuantumError>`); bind it with `let!` inside `task { }` or `quantumResultTask { }`.
 - **Configuration builders** (`coloredNode`, `resource`, `scheduledTask`, `scheduling`) return the record they build. `quantumChemistry` returns a `ChemistryProblem` and throws if a required operation is missing.
 - `optionPricing` runs when evaluated and returns `Task<QuantumResult<OptionPrice>>`; `topological` returns a program to pass to `TopologicalBuilder.execute`.
@@ -46,6 +46,7 @@ Computation expressions give a declarative way to describe quantum problems, cir
 | **similaritySearch<'T>** | Find similar items (cosine, Euclidean or quantum kernel) | `indexItems`, `similarityMetric`, `threshold`, `backend`, `shots`, `verbose`, `saveIndexTo`, `note`, `progressReporter`, `cancellationToken` |
 | **socialNetwork** | Communities, monitor sets and pairings in a network | `person`, `people`, `connection`, `connections`, `findCommunities`, `findLargestCommunity`, `findMonitorSet`, `findPairings`, `backend`, `useGrover`, `useQaoa`, `shots` |
 | **topological** | Topological programs with anyon braiding | No custom operations: `let!`/`do!` with `TopologicalBuilder.initialize`, `braid`, `measure`, `braidSequence`, `getState`, `getResults`, `getLog`, `getContext` |
+| **wingLift** | Lift of a wing by potential flow on HHL, in physical units | `airfoil`, `chord`, `span`, `angleOfAttack`, `airspeed`, `airDensity`, `speedOfSound`, `panels`, `eigenvalueQubits`, `backend` |
 
 ---
 
@@ -1357,6 +1358,41 @@ task {
 - `release` - `PointRelease`, `GaussianPlume`, `Slab`, `Concentration` or `CellValues`
 - `ancillaReuse` - Reuse collision ancillas with mid-circuit resets
 - `shots` / `backend` - Simulator shots and the backend `solveAsync` runs on
+
+---
+
+### 30. wingLift
+
+**Module**: `FSharp.Azure.Quantum.Business.WingLift`
+
+**Purpose**: Lift, pitching moment and induced drag of a wing by potential flow (thin-airfoil panel method), solved with HHL, stated in physical units. Returns `Result<LiftProblem, QuantumError>`; `estimate` sizes the circuit, `solve` or `solveAsync` runs it, `classicalReference` solves the same panel equations classically for checking. See [Wing lift](wing-lift).
+
+**Example**:
+```fsharp
+open FSharp.Azure.Quantum.Business.WingLift
+open FSharp.Azure.Quantum.Backends.LocalBackend
+
+let wing = wingLift {
+    airfoil (Naca4 "2412")
+    chord 1.5
+    span 10.0
+    angleOfAttack 4.0
+    airspeed 60.0
+    backend (LocalBackend())
+}
+
+match wing |> Result.bind solve with
+| Ok solution -> printfn "c_l = %.4f" solution.Loads.SectionLiftCoefficient
+| Error err -> printfn "Error: %s" err.Message
+```
+
+**Custom Operations**:
+- `airfoil` - `FlatPlate`, `Naca4 "2412"` or `CamberSlope`
+- `chord` / `span` - Wing geometry (m); the span adds finite-wing lift and induced drag
+- `angleOfAttack` / `airspeed` - Degrees and m/s
+- `airDensity` / `speedOfSound` - Atmosphere (kg/m³, m/s); sea level when not given
+- `panels` / `eigenvalueQubits` - Panels along the chord (power of 2) and the HHL eigenvalue register
+- `backend` - The backend `solve` runs on
 
 ---
 

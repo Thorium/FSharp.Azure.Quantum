@@ -820,3 +820,87 @@ module HHLUnifiedTests =
             )
         | Error(QuantumError.OperationError _) -> () // Acceptable
         | Error err -> Assert.Fail($"Unexpected error: {err}")
+
+    // ========================================================================
+    // SPECTRUM BOUNDS AND TROTTER STEPPING (general matrices)
+    // ========================================================================
+
+    let private realMatrix (rows: float list list) =
+        match createHermitianMatrix (array2D rows |> Array2D.map (fun v -> Complex(v, 0.0))) with
+        | Ok matrix -> matrix
+        | Error e -> failwith e.Message
+
+    let private tridiagonal =
+        realMatrix [ [ 3.0; 1.0; 0.0; 0.0 ]; [ 1.0; 3.0; 1.0; 0.0 ]; [ 0.0; 1.0; 3.0; 1.0 ]; [ 0.0; 0.0; 1.0; 3.0 ] ]
+
+    [<Fact>]
+    let ``Eigenvalue bounds hold for a spectrum with +λ and −λ`` () =
+        // [[1, 1], [1, −1]] has eigenvalues ±√2, as every Hermitian embedding [[0, A], [A†, 0]]
+        // has pairs ±λ. Regression: the Rayleigh quotient of A gave a value between them, and
+        // the smallest-eigenvalue bound read 0 ("near-singular") for this κ = 1 matrix.
+        let matrix = realMatrix [ [ 1.0; 1.0 ]; [ 1.0; -1.0 ] ]
+        Assert.Equal(sqrt 2.0, estimateMaxEigenvalue matrix 1000 1e-9, 6)
+        Assert.Equal(sqrt 2.0, estimateMinEigenvalue matrix 1000 1e-9, 6)
+
+    [<Fact>]
+    let ``Eigenvalue bounds of a tridiagonal matrix match its spectrum`` () =
+        // Eigenvalues 3 + 2·cos(k·π/5), k = 1 … 4.
+        let reach = 2.0 * cos (System.Math.PI / 5.0)
+        Assert.Equal(3.0 + reach, estimateMaxEigenvalue tridiagonal 1000 1e-9, 4)
+        Assert.Equal(3.0 - reach, estimateMinEigenvalue tridiagonal 1000 1e-9, 4)
+
+    [<Fact>]
+    let ``Smallest eigenvalue holds when small eigenvalues cluster in an indefinite spectrum`` () =
+        // Q·D·Qᵀ with Q a Householder reflection. Regression: power iteration on s²I − A² had
+        // not separated |λ| = 0.001, 0.0012 and 0.002 after 1000 steps and read 0.0015.
+        let spectrum = [| -0.001; 0.0012; -0.5; 1.0; 0.3; -0.8; 0.002; 0.6 |]
+        let v = [| 1.0; 2.0; -1.0; 0.5; 3.0; -2.0; 1.5; -0.5 |]
+        let vv = v |> Array.sumBy (fun x -> x * x)
+        let q i j = (if i = j then 1.0 else 0.0) - 2.0 * v[i] * v[j] / vv
+
+        let matrix =
+            realMatrix
+                [
+                    for i in 0..7 ->
+                        [ for j in 0..7 -> Seq.sum (seq { for k in 0..7 -> q i k * spectrum[k] * q j k }) ]
+                ]
+
+        Assert.Equal(0.001, estimateMinEigenvalue matrix 1000 1e-9, 9)
+        Assert.Equal(1.0, estimateMaxEigenvalue matrix 1000 1e-9, 9)
+
+    [<Fact>]
+    let ``General path solves a system whose Pauli terms do not commute`` () =
+        // Regression: every power of the QPE unitary used the same number of Trotter steps, so
+        // the eigenvalue qubits read the phases of different unitaries and the solution of a
+        // matrix with non-commuting terms was noise. A·x must now point along b.
+        let b = [| 1.0; 0.0; 0.0; 0.0 |]
+
+        let config: HHLConfig =
+            {
+                Matrix = tridiagonal
+                InputVector =
+                    {
+                        Dimension = 4
+                        Components = b |> Array.map (fun v -> Complex(v, 0.0))
+                    }
+                EigenvalueQubits = 6
+                SolutionQubits = 2
+                InversionMethod = EigenvalueInversionMethod.ExactRotation 1.0
+                MinEigenvalue = 0.05
+                UsePostSelection = true
+                QPEPrecision = 6
+            }
+
+        match HHL.execute config (createBackend ()) with
+        | Error e -> failwith $"HHL execute failed: {e}"
+        | Ok result ->
+            let x = result.Solution |> Array.map (fun c -> c.Real)
+
+            let image =
+                Array.init 4 (fun i -> Seq.sum (seq { for j in 0..3 -> tridiagonal.Elements[i * 4 + j].Real * x[j] }))
+
+            let cosine =
+                abs (Array.fold2 (fun acc u v -> acc + u * v) 0.0 image b)
+                / sqrt (image |> Array.sumBy (fun v -> v * v))
+
+            Assert.True(cosine > 0.995, $"A·x should point along b, cosine {cosine}")

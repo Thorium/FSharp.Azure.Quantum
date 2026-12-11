@@ -371,6 +371,10 @@ Examples are categorized into **4 levels** based on business utility and technic
 - **[FluidFlow/PollutantPlume.fsx](FluidFlow/PollutantPlume.fsx)**  
   Quantum lattice Boltzmann plume: drift and spread against the classical dynamics, and cloud sizing with and without ancilla reuse
 
+### Wing Lift
+- **[WingLift/LightAircraftWing.fsx](WingLift/LightAircraftWing.fsx)**  
+  Lift of a wing by potential flow on HHL: quantum against classical, the lift curve, and circuit sizing
+
 ### Parameter Optimization
 - **[Optimization/QaoaParameterOptimizationExample.fsx](Optimization/QaoaParameterOptimizationExample.fsx)**  
   QAOA parameter tuning strategies

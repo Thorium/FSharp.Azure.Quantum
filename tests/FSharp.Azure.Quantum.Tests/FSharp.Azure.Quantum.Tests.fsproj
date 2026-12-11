@@ -164,6 +164,7 @@
     <!-- Fluid flow: quantum lattice Boltzmann -->
     <Compile Include="QuantumLatticeBoltzmannTests.fs" />
     <Compile Include="FluidFlowBuilderTests.fs" />
+    <Compile Include="WingLiftBuilderTests.fs" />
     
     <!-- Step 0e: Topological QAOA Verification Tests -->
     <Compile Include="TopologicalQaoaVerificationTests.fs" />

@@ -305,6 +305,7 @@ task {
 | Machine learning | Variational quantum classifier, quantum kernel SVM, feature maps and variational forms | [Quantum machine learning](quantum-machine-learning) |
 | Business builders | AutoML, anomaly detection, classification, predictive modeling, similarity search, social network and constraint scheduling | [Business builders](business-problem-builders) |
 | Fluid flow | Advection–diffusion of heat or a pollutant by the quantum lattice Boltzmann method, in physical units, with resource estimates for cloud hardware | [Fluid flow](fluid-flow) |
+| Wing lift | Lift, pitching moment and induced drag of a wing by potential flow, solved with HHL, in physical units | [Wing lift](wing-lift) |
 | Chemistry | Molecular Hamiltonians, VQE, ground-state energies by phase estimation, and integrals from external packages | [Bring your own Hamiltonian](bring-your-own-hamiltonian) |
 | Error mitigation | Zero-noise extrapolation, probabilistic error cancellation, readout error mitigation | [Error mitigation](error-mitigation) |
 | Hybrid routing | `HybridSolver` sends small problems to classical solvers and large ones to QAOA when you supply a backend, and reports why | [Getting Started](getting-started) |

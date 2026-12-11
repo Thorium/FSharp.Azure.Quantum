@@ -100,6 +100,7 @@ flowchart TD
 **Current Features:**
 - Multiple Backends: LocalBackend (simulation), NoisyLocalBackend (density-matrix noise), Azure Quantum (IonQ, Rigetti, Quantinuum, Atom Computing, IQM), D-Wave quantum annealers (1200-5640 qubits), AWS Braket (separate plugin)
 - Fluid flow: the `fluidFlow` builder simulates advection–diffusion (heat, pollutants) in 1–3 dimensions by the quantum lattice Boltzmann method, in physical units, with resource estimates for cloud targets ([guide](docs/fluid-flow.md))
+- Wing lift: the `wingLift` builder computes the lift, pitching moment and induced drag of a wing by potential flow, solved with HHL, in physical units ([guide](docs/wing-lift.md))
 - Cloud execution: the QAOA solvers, UCCSD-VQE and QPE chemistry, Grover and its builders, amplitude amplification, QFT, QPE, Shor, HHL, quantum lattice Boltzmann, quantum arithmetic, ADAPT-VQE/ADAPT-QAOA, QML, quantum Monte Carlo pricing and risk, `Primitives` and the textbook protocols (Bell, teleportation, superdense coding, Deutsch-Jozsa, Bernstein-Vazirani, Simon, BB84, E91, bit- and phase-flip codes) build complete circuits and submit them as whole-circuit jobs, transpiled to each provider's native gates. Every job is billed; a `JobBudget` caps how many a run may submit
 - Topological Quantum Computing: Anyon braiding simulator (Ising, Fibonacci & SU(2)_k anyons) with error correction (toric code, surface codes, anyonic charge correction) - Microsoft Majorana architecture
 - Quantum Machine Learning: VQC, Quantum Kernel SVM, Feature Maps, Variational Forms, AutoML
